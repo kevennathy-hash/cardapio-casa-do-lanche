@@ -1,0 +1,5 @@
+name = "cardapio-casa-do-lanche"
+compatibility_date = "2026-12-20"
+
+[assets]
+directory = "."
