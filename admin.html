@@ -339,10 +339,30 @@ let orders = [];
 let orderFilter = "ativos";
 let knownNewOrders = null;
 
+/* ----- push OneSignal (fire-and-forget; a ponte AndroidPush só existe
+   nos APKs — no navegador não faz nada e nunca trava o fluxo) ----- */
+function pushIdentify(email){
+  try {
+    if(typeof window.AndroidPush !== "undefined" && window.AndroidPush){
+      if(email && typeof window.AndroidPush.setExternalId === "function")
+        window.AndroidPush.setExternalId(String(email));
+      if(typeof window.AndroidPush.setTag === "function")
+        window.AndroidPush.setTag("papel", "admin");
+    }
+  } catch(e) {}
+}
+function notifyPush(payload){
+  try {
+    fetch("/notify", {method:"POST",
+      headers:{"Content-Type":"application/json"},
+      body:JSON.stringify(payload), keepalive:true}).catch(() => {});
+  } catch(e) {}
+}
+
 onAuthStateChanged(auth, user => {
   $("loginCard").classList.toggle("hidden", !!user);
   $("adminArea").classList.toggle("hidden", !user);
-  if (user) showTab("pedidos");
+  if (user) { pushIdentify(user.email); showTab("pedidos"); }
   if (user && !unsub) {
     unsub = onSnapshot(col, snap => {
       const docs = snap.docs.map(d => ({id:d.id, ...d.data()}));
@@ -796,6 +816,13 @@ async function changeOrderStatus(id, status){
   try {
     await updateDoc(doc(db, "pedidos", id), patch);
     const o = orders.find(x => x.id === id);
+    // Push: cliente acompanha o status; pedido pronto de entrega também
+    // avisa o entregador (retirada não).
+    if (["aceito","pronto","recusado","entregue"].includes(status))
+      notifyPush({evento:"status_cliente", pedidoId:id, numero:o?.numero || "",
+                  status, tipo:o?.tipo || ""});
+    if (status === "pronto" && o?.tipo !== "retirada")
+      notifyPush({evento:"pedido_pronto", pedidoId:id, numero:o?.numero || ""});
     showMsg("Pedido #" + (o?.numero || "") + ": " + (STATUS_LABEL[status] || status) + " ✅" +
       (status === "pronto" && o?.tipo !== "retirada"
         ? " Já está disponível para o entregador." : ""));

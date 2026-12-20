@@ -1,5 +1,11 @@
 name = "cardapio-casa-do-lanche"
+main = "worker-notify.js"
 compatibility_date = "2026-12-20"
 
+# Site estático (páginas, manifest, sw.js e APKs da raiz) servido como
+# assets; o Worker só entra antes em /notify (push OneSignal) e, para
+# qualquer outra rota que chegue nele, repassa para os assets.
 [assets]
 directory = "."
+binding = "ASSETS"
+run_worker_first = ["/notify"]

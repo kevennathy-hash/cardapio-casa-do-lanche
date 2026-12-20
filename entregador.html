@@ -208,11 +208,31 @@ function beep(){
   } catch(e) {}
 }
 
+/* ----- push OneSignal (fire-and-forget; a ponte AndroidPush só existe
+   nos APKs — no navegador não faz nada e nunca trava o fluxo) ----- */
+function pushIdentify(email){
+  try {
+    if(typeof window.AndroidPush !== "undefined" && window.AndroidPush){
+      if(email && typeof window.AndroidPush.setExternalId === "function")
+        window.AndroidPush.setExternalId(String(email));
+      if(typeof window.AndroidPush.setTag === "function")
+        window.AndroidPush.setTag("papel", "entregador");
+    }
+  } catch(e) {}
+}
+function notifyPush(payload){
+  try {
+    fetch("/notify", {method:"POST",
+      headers:{"Content-Type":"application/json"},
+      body:JSON.stringify(payload), keepalive:true}).catch(() => {});
+  } catch(e) {}
+}
+
 onAuthStateChanged(auth, user => {
   $("loginCard").classList.toggle("hidden", !!user);
   $("driverArea").classList.toggle("hidden", !user);
   $("tabBar").classList.toggle("hidden", !user);
-  if (user) showTab("entregas");
+  if (user) { pushIdentify(user.email); showTab("entregas"); }
   if (user && !unsub) {
     unsub = onSnapshot(collection(db, "pedidos"), {includeMetadataChanges: true}, snap => {
       const ts = o => o.criadoEmMs || (o.criadoEm?.toMillis ? o.criadoEm.toMillis() : 0);
@@ -390,6 +410,8 @@ async function acceptOrder(id){
       historico: arrayUnion({status:"saiu", em:Date.now(), por:auth.currentUser?.email || "entregador"})
     });
     const o = orders.find(x => x.id === id);
+    notifyPush({evento:"status_cliente", pedidoId:id, numero:o?.numero || "",
+                status:"saiu", tipo:o?.tipo || "entrega"});
     showMsg("Pedido #" + (o?.numero || "") + " aceito! Ele entrou na sua rota. 🛵 " +
       "Aceite os próximos aqui ou toque em Minha rota para abrir o Maps.");
     const rotaBtn = document.querySelector('[data-tab="rota"]');
@@ -409,6 +431,8 @@ async function deliverOrder(id){
       historico: arrayUnion({status:"entregue", em:Date.now(), por:auth.currentUser?.email || "entregador"})
     });
     const o = orders.find(x => x.id === id);
+    notifyPush({evento:"status_cliente", pedidoId:id, numero:o?.numero || "",
+                status:"entregue", tipo:o?.tipo || "entrega"});
     showMsg("Pedido #" + (o?.numero || "") + " entregue! 🎉");
   } catch (err) {
     showMsg("Erro ao marcar entregue (" + err.code + ").", false);

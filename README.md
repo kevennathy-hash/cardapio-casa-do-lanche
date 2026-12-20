@@ -33,7 +33,7 @@ preparando) → `pronto` (Admin clicou "Pedido pronto"; entrega fica disponível
 para o entregador, retirada aguarda o cliente) → `saiu` (entregador aceitou o
 pedido, um por um) → `entregue`. Admin pode recusar (`recusado`) com motivo
 opcional, que o cliente vê. Tudo em tempo real (`onSnapshot`) nos três
-painéis/APKs. Notificações push (OneSignal) ficam para uma etapa futura.
+painéis/APKs. Notificações push via OneSignal: ver a seção abaixo.
 
 ## Primeiro acesso ao Admin (uma única vez)
 
@@ -118,3 +118,68 @@ pausar a loja imediatamente e pausar em datas específicas (ex.: feriado).
 Tudo vale em tempo real para os clientes e fica salvo como documento especial
 `config-loja` na mesma coleção `cardapio_produtos` — sem precisar de nova
 regra no Firestore. Em dia pausado, o cardápio mostra o aviso e bloqueia pedidos.
+
+## Push OneSignal (Worker + APKs)
+
+O site é servido por um Worker (`worker-notify.js`, ver `wrangler.toml`):
+as páginas, o `manifest.webmanifest`, o `sw.js` e os 3 APKs da raiz
+continuam como assets estáticos, e o Worker só trata `POST /notify`
+(qualquer outra rota que chegue nele é repassada aos assets).
+
+### Como cada aparelho se identifica
+
+Nos APKs, a ponte `AndroidPush` identifica o aparelho no OneSignal com
+tags (e, nos painéis, external id = e-mail do login):
+
+- **Cliente**: tag `papel=cliente` (ponte do APK) e tag
+  `pedido_id=<id do pedido no Firestore>`, gravada pela página ao criar o
+  pedido e ao abrir “Meu pedido” com pedido ativo. É assim que o push de
+  status chega só no aparelho daquele pedido.
+- **Admin**: ao logar, external id = e-mail e tag `papel=admin`.
+- **Entregador**: ao logar, external id = e-mail e tag `papel=entregador`.
+
+No navegador/PWA a ponte não existe: as páginas conferem
+`typeof window.AndroidPush` antes de chamar e as chamadas ao `/notify`
+são fire-and-forget (falha de push nunca trava pedido nem mudança de
+status).
+
+### Eventos (`POST /notify`)
+
+Corpo JSON simples: `{evento, pedidoId, numero, status?, tipo?}`.
+Título e mensagem são montados no Worker (nenhum texto livre do cliente
+entra no push):
+
+| evento | quem chama | destino (tag) | aviso |
+|---|---|---|---|
+| `pedido_novo` | cliente, ao criar o pedido | `papel=admin` | “Pedido novo” — “Pedido #CL-XXXXXX chegou!” |
+| `pedido_pronto` | Admin, ao marcar pronto (só entrega) | `papel=entregador` | “Pedido pronto para entrega” |
+| `status_cliente` (`status`: `aceito`/`pronto`/`saiu`/`entregue`/`recusado`) | Admin (aceito/pronto/recusado/entregue-retirada) e entregador (saiu/entregue) | `pedido_id=<pedidoId>` | mensagem de status amigável em pt-BR (ex.: “Saiu para entrega”) |
+
+O Worker valida evento/status/tipo contra listas fechadas, o formato do
+`pedidoId` e do `numero` (`CL-XXXXXX`), limita o corpo a 1 KB e chama a
+API do OneSignal filtrando pela tag. O App ID do OneSignal é público e
+fica no código; a **chave REST é secreta e nunca vai para o repositório**.
+
+### Cadastrar a chave REST no Cloudflare (uma única vez)
+
+Sem esse passo o push fica desligado (`/notify` responde `503`) e o site
+funciona normal. Para ligar:
+
+1. No **OneSignal** → app da Casa do Lanche → **Settings → Keys & IDs**,
+   copie a **REST API Key**.
+2. No **Cloudflare** → **Workers & Pages** → **cardapio-casa-do-lanche** →
+   **Settings** → **Variables and Secrets** → **Add**.
+3. Tipo **Secret**, nome exatamente `ONESIGNAL_REST_KEY`, valor = a chave
+   REST copiada. Salve (**Deploy**/confirmar, se pedir; se aparecer
+   **Retry deployment**, clique).
+4. Pronto: os próximos pedidos/mudanças de status já disparam push.
+   Não cole essa chave em código, no GitHub nem em chat.
+
+### Limite da proteção do `/notify`
+
+O endpoint não tem autenticação (as páginas do cliente não têm login):
+quem conhecer a URL poderia disparar esses avisos **fixos** (só os
+eventos e textos acima, para as tags acima — não dá para mandar texto
+livre nem para outra pessoa). Para o tamanho do negócio o risco é
+aceito; a mitigação futura, se um dia incomodar, é exigir um token no
+endpoint (ou validar o pedido no Firestore antes de enviar).

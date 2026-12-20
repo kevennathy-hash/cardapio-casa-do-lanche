@@ -591,6 +591,7 @@
       refreshHours(); render();
     } else if(name === "pedido"){
       var last = loadLastOrder();
+      if(last) pushTagPedido(last.id);
       if(last && window.__casaDoLancheWatchOrder) window.__casaDoLancheWatchOrder(last.id);
     } else if(name === "dados"){
       applyProfile();
@@ -1097,6 +1098,7 @@
   }
   function renderMyOrder(o){
     if(!o) return;
+    if(o.id && o.status !== "entregue" && o.status !== "recusado") pushTagPedido(o.id);
     $("myOrder").classList.remove("hidden");
     $("myOrder").classList.add("has-order");
     $("myOrderEmpty").classList.add("hidden");
@@ -1129,6 +1131,22 @@
     $("myOrderWhats").href = "https://wa.me/" + WHATSAPP + "?text=" + encodeURIComponent(msg);
   }
   window.__casaDoLancheOrderUpdate = renderMyOrder;
+  /* ----- push OneSignal (fire-and-forget; a ponte AndroidPush só existe
+     nos APKs — no navegador/PWA não faz nada e nunca trava o fluxo) ----- */
+  function pushTagPedido(id){
+    try {
+      if(id && typeof window.AndroidPush !== "undefined" && window.AndroidPush &&
+         typeof window.AndroidPush.setTag === "function")
+        window.AndroidPush.setTag("pedido_id", String(id));
+    } catch(e) {}
+  }
+  function notifyPush(payload){
+    try {
+      fetch("/notify", {method:"POST",
+        headers:{"Content-Type":"application/json"},
+        body:JSON.stringify(payload), keepalive:true}).catch(function(){});
+    } catch(e) {}
+  }
   function saveLastOrder(id, numero){
     try { window.localStorage.setItem(ORDER_KEY, JSON.stringify({id:id, numero:numero})); } catch(e) {}
   }
@@ -1246,6 +1264,8 @@
     window.__casaDoLancheCreateOrder(order).then(function(res){
       sendingOrder = false;
       saveLastOrder(res.id, res.numero);
+      pushTagPedido(res.id);
+      notifyPush({evento:"pedido_novo", pedidoId:res.id, numero:res.numero});
       cart = {};
       render();
       renderMyOrder(Object.assign({}, order, {numero:res.numero}));
