@@ -18,7 +18,7 @@
   .card{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);
     padding:16px;margin-bottom:14px;box-shadow:0 8px 24px rgba(90,40,0,.10)}
   label{display:block;font-weight:700;font-size:.9rem;margin:10px 0 5px}
-  input[type=text],input[type=email],input[type=password],input[type=number],textarea,select{
+  input[type=text],input[type=email],input[type=password],input[type=number],input[type=time],input[type=date],textarea,select{
     width:100%;border:1.5px solid var(--line);border-radius:11px;padding:11px 12px;
     min-height:46px;font:inherit;background:var(--bg);color:var(--ink)}
   textarea{min-height:64px;resize:vertical}
@@ -46,6 +46,14 @@
   .hidden{display:none !important}
   .actions{display:flex;gap:10px;margin-top:14px;flex-wrap:wrap}
   .actions .green{flex:1}
+  .days{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}
+  .days label{display:flex;align-items:center;gap:6px;margin:0;background:var(--bg);
+    border:1.5px solid var(--line);border-radius:999px;padding:9px 13px;cursor:pointer}
+  .days input{width:19px;height:19px}
+  .pause-list{list-style:none;margin:10px 0 0;padding:0}
+  .pause-list li{display:flex;align-items:center;justify-content:space-between;gap:10px;
+    background:var(--bg);border:1px solid var(--line);border-radius:11px;padding:9px 12px;margin-bottom:8px;font-weight:700}
+  .pause-list button{padding:8px 12px;min-height:38px}
 </style>
 </head>
 <body>
@@ -79,6 +87,57 @@
       <button class="ghost" id="seedBtn" type="button">Publicar cardápio inicial</button>
       <button class="ghost" id="logoutBtn" type="button">Sair</button>
     </div>
+    <article class="card" id="storeCard">
+      <h2 style="margin-top:0">🏪 Informações do estabelecimento</h2>
+      <p class="hint">Nome, taxa, dias/horário e pausas. Salvar vale na hora para os clientes.</p>
+      <label for="storeName">Nome do estabelecimento</label>
+      <input type="text" id="storeName" value="Casa do Lanche" />
+      <div class="row">
+        <div>
+          <label for="storeFee">Taxa de entrega (R$)</label>
+          <input type="number" id="storeFee" step="0.50" min="0" value="3.00" />
+        </div>
+        <div>
+          <label class="check" style="margin-top:34px">
+            <input type="checkbox" id="storePaused" />
+            Pausar a loja agora (não recebe pedidos)
+          </label>
+        </div>
+      </div>
+      <label>Dias de funcionamento</label>
+      <div class="days" id="storeDays">
+        <label><input type="checkbox" value="1" /> Seg</label>
+        <label><input type="checkbox" value="2" /> Ter</label>
+        <label><input type="checkbox" value="3" /> Qua</label>
+        <label><input type="checkbox" value="4" checked /> Qui</label>
+        <label><input type="checkbox" value="5" checked /> Sex</label>
+        <label><input type="checkbox" value="6" checked /> Sáb</label>
+        <label><input type="checkbox" value="0" checked /> Dom</label>
+      </div>
+      <div class="row">
+        <div>
+          <label for="storeOpen">Horário de abertura</label>
+          <input type="time" id="storeOpen" value="18:00" />
+        </div>
+        <div>
+          <label for="storeClose">Horário de fechamento</label>
+          <input type="time" id="storeClose" value="22:00" />
+        </div>
+      </div>
+      <label>Pausar a loja em um dia específico</label>
+      <div class="row">
+        <div><input type="date" id="pauseDate" /></div>
+        <div><button class="dark" type="button" id="pauseDateBtn" style="width:100%">⏸ Pausar nesse dia</button></div>
+      </div>
+      <div class="toolbar">
+        <button class="ghost" type="button" id="pauseTodayBtn">⏸ Pausar hoje</button>
+      </div>
+      <ul class="pause-list" id="pauseList"></ul>
+      <p class="hint" id="pauseEmpty">Nenhum dia pausado.</p>
+      <div class="actions">
+        <button class="green" type="button" id="storeSaveBtn">💾 Salvar informações da loja</button>
+      </div>
+    </article>
     <p class="hint" id="statusLine">Carregando produtos…</p>
     <div id="productList"></div>
   </section>
@@ -162,7 +221,15 @@ const SEED = [
    flavors:["Acerola","Maracujá","Goiaba"], order:7}
 ];
 
+const CONFIG_ID = "__config_loja__";
+const DEFAULT_CONFIG = {
+  storeName: "Casa do Lanche", deliveryFee: 300,
+  openDays: [0,4,5,6], openTime: "18:00", closeTime: "22:00",
+  paused: false, pausedDates: []
+};
 let products = [];
+let storeConfig = {...DEFAULT_CONFIG};
+let configDirty = false;
 let unsub = null;
 
 onAuthStateChanged(auth, user => {
@@ -170,7 +237,12 @@ onAuthStateChanged(auth, user => {
   $("adminArea").classList.toggle("hidden", !user);
   if (user && !unsub) {
     unsub = onSnapshot(col, snap => {
-      products = snap.docs.map(d => ({id:d.id, ...d.data()}))
+      const docs = snap.docs.map(d => ({id:d.id, ...d.data()}));
+      const cfg = docs.find(d => d.id === CONFIG_ID);
+      storeConfig = {...DEFAULT_CONFIG, ...(cfg || {})};
+      if (!Array.isArray(storeConfig.pausedDates)) storeConfig.pausedDates = [];
+      if (!configDirty) fillStoreForm();
+      products = docs.filter(d => d.id !== CONFIG_ID)
         .sort((a,b)=>(a.order??999)-(b.order??999));
       renderList();
     }, err => showMsg("Erro ao ler produtos: " + err.code +
@@ -195,14 +267,19 @@ $("logoutBtn").addEventListener("click", () => signOut(auth));
 $("seedBtn").addEventListener("click", async () => {
   try {
     const snap = await getDocs(col);
-    if (!snap.empty) {
-      showMsg("O cardápio já está publicado (" + snap.size + " produtos). " +
+    const existing = snap.docs.filter(d => d.id !== CONFIG_ID);
+    if (existing.length) {
+      showMsg("O cardápio já está publicado (" + existing.length + " produtos). " +
         "Edite os produtos abaixo — o botão inicial só semeia com a lista vazia.", false);
       return;
     }
     for (const p of SEED) {
       await setDoc(doc(db, "cardapio_produtos", p.id),
         {...p, img:"", stock:null, active:true});
+    }
+    if (!snap.docs.some(d => d.id === CONFIG_ID)) {
+      await setDoc(doc(db, "cardapio_produtos", CONFIG_ID),
+        {type:"config_loja", ...DEFAULT_CONFIG});
     }
     showMsg("Cardápio inicial publicado! ✅ Agora é só ajustar fotos, unidades e sabores.");
   } catch (err) {
@@ -244,6 +321,104 @@ function compressImage(file){
     img.src = url;
   });
 }
+
+function todaySP(){
+  try {
+    const parts = {};
+    new Intl.DateTimeFormat("en-CA", {timeZone:"America/Sao_Paulo",
+      year:"numeric", month:"2-digit", day:"2-digit"})
+      .formatToParts(new Date()).forEach(p => parts[p.type] = p.value);
+    return parts.year + "-" + parts.month + "-" + parts.day;
+  } catch(e) {
+    const d = new Date();
+    return d.getFullYear() + "-" + String(d.getMonth()+1).padStart(2,"0") +
+      "-" + String(d.getDate()).padStart(2,"0");
+  }
+}
+function fmtDateBR(iso){
+  const [y,m,d] = iso.split("-");
+  return d + "/" + m + "/" + y;
+}
+function renderPauseList(){
+  const dates = [...storeConfig.pausedDates].sort();
+  $("pauseEmpty").style.display = dates.length ? "none" : "";
+  $("pauseList").innerHTML = dates.map(d =>
+    `<li><span>⏸ ${fmtDateBR(d)}${d === todaySP() ? " (hoje)" : ""}</span>
+     <button class="danger" type="button" data-unpause="${d}">Remover pausa</button></li>`).join("");
+  document.querySelectorAll("[data-unpause]").forEach(btn =>
+    btn.addEventListener("click", async () => {
+      storeConfig.pausedDates = storeConfig.pausedDates.filter(d => d !== btn.dataset.unpause);
+      renderPauseList();
+      await saveStoreConfig("Pausa de " + fmtDateBR(btn.dataset.unpause) + " removida. ✅");
+    }));
+}
+function fillStoreForm(){
+  $("storeName").value = storeConfig.storeName || DEFAULT_CONFIG.storeName;
+  $("storeFee").value = ((storeConfig.deliveryFee ?? 300)/100).toFixed(2);
+  $("storeOpen").value = storeConfig.openTime || "18:00";
+  $("storeClose").value = storeConfig.closeTime || "22:00";
+  $("storePaused").checked = storeConfig.paused === true;
+  const days = Array.isArray(storeConfig.openDays) ? storeConfig.openDays : DEFAULT_CONFIG.openDays;
+  document.querySelectorAll("#storeDays input").forEach(cb =>
+    cb.checked = days.includes(Number(cb.value)));
+  renderPauseList();
+}
+function readStoreForm(){
+  return {
+    type: "config_loja",
+    storeName: $("storeName").value.trim() || "Casa do Lanche",
+    deliveryFee: Math.max(0, Math.round(
+      parseFloat(String($("storeFee").value).replace(",", ".")) * 100) || 0),
+    openDays: [...document.querySelectorAll("#storeDays input:checked")]
+      .map(cb => Number(cb.value)),
+    openTime: $("storeOpen").value || "18:00",
+    closeTime: $("storeClose").value || "22:00",
+    paused: $("storePaused").checked,
+    pausedDates: [...storeConfig.pausedDates].sort()
+  };
+}
+async function saveStoreConfig(successText){
+  const cfg = readStoreForm();
+  if (!cfg.openDays.length) {
+    showMsg("Escolha pelo menos um dia de funcionamento.", false); return false;
+  }
+  if (cfg.closeTime <= cfg.openTime) {
+    showMsg("O horário de fechamento precisa ser depois da abertura (no mesmo dia).", false);
+    return false;
+  }
+  try {
+    await setDoc(doc(db, "cardapio_produtos", CONFIG_ID), cfg);
+    storeConfig = cfg;
+    configDirty = false;
+    showMsg(successText || "Informações da loja salvas! Já vale para os clientes. ✅");
+    return true;
+  } catch (err) {
+    showMsg("Erro ao salvar informações da loja: " + err.code, false);
+    return false;
+  }
+}
+["storeName","storeFee","storeOpen","storeClose"].forEach(id =>
+  $(id).addEventListener("input", () => configDirty = true));
+document.querySelectorAll("#storeDays input").forEach(cb =>
+  cb.addEventListener("change", () => configDirty = true));
+$("storeSaveBtn").addEventListener("click", () => saveStoreConfig());
+$("storePaused").addEventListener("change", async e => {
+  await saveStoreConfig(e.target.checked
+    ? "Loja pausada agora. Os clientes já veem o aviso. ⏸"
+    : "Pausa retirada. Loja funcionando no horário normal. ✅");
+});
+async function pauseOn(dateIso){
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateIso || "")) {
+    showMsg("Escolha a data que quer pausar.", false); return;
+  }
+  if (!storeConfig.pausedDates.includes(dateIso))
+    storeConfig.pausedDates.push(dateIso);
+  renderPauseList();
+  await saveStoreConfig("Loja pausada em " + fmtDateBR(dateIso) +
+    ". Nesse dia não recebe pedidos. ⏸");
+}
+$("pauseDateBtn").addEventListener("click", () => pauseOn($("pauseDate").value));
+$("pauseTodayBtn").addEventListener("click", () => pauseOn(todaySP()));
 
 function renderList(){
   $("statusLine").textContent = products.length
