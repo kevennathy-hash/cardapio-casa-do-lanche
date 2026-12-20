@@ -151,16 +151,15 @@ const esc = s => String(s ?? "").replace(/[&<>"']/g,
 
 const SEED = [
   {id:"cachorro-quente", cat:"lanches", name:"Cachorro-quente", desc:"O clássico da lanchonete.", price:1300, flavors:[], order:1},
-  {id:"hamburguer", cat:"lanches", name:"Hambúrguer", desc:"Lanche caprichado da casa.", price:1900, flavors:[], order:2},
-  {id:"macarronada", cat:"lanches", name:"Macarronada", desc:"Prato generoso, bem servido.", price:2500, flavors:[], order:3},
-  {id:"batata-pequena", cat:"porcoes", name:"Porção de batata frita pequena", desc:"Tamanho pequeno.", price:800, flavors:[], order:4},
-  {id:"batata-grande", cat:"porcoes", name:"Porção de batata frita grande", desc:"Tamanho grande, para compartilhar.", price:1000, flavors:[], order:5},
+  {id:"hamburguer", cat:"lanches", name:"Hambúrguer", desc:"Lanche caprichado da casa.", price:2000, flavors:[], order:2},
+  {id:"macarronada", cat:"lanches", name:"Macarronada", desc:"Prato generoso, bem servido.", price:2600, flavors:[], order:3},
+  {id:"batata-grande", cat:"porcoes", name:"Porção de batata frita", desc:"Batata frita crocante para acompanhar.", price:1000, flavors:[], order:4},
   {id:"refri-lata", cat:"bebidas", name:"Refrigerante latinha", desc:"Latinha gelada.", price:600,
-   flavors:["Coca-Cola","Guaraná","Laranja","Limão"], order:6},
+   flavors:["Coca-Cola","Guaraná","Laranja","Limão"], order:5},
   {id:"refri-retornavel", cat:"bebidas", name:"Refrigerante retornável", desc:"Garrafa retornável.", price:800,
-   flavors:["Coca-Cola","Guaraná","Laranja"], order:7},
-  {id:"suco-natural", cat:"bebidas", name:"Sucos naturais", desc:"Suco natural fresquinho.", price:600,
-   flavors:["Acerola","Maracujá","Goiaba"], order:8}
+   flavors:["Coca-Cola","Guaraná","Laranja"], order:6},
+  {id:"suco-natural", cat:"bebidas", name:"Sucos naturais", desc:"Suco natural fresquinho.", price:700,
+   flavors:["Acerola","Maracujá","Goiaba"], order:7}
 ];
 
 let products = [];
