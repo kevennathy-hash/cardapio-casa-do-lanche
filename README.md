@@ -67,5 +67,5 @@ Na seção **Informações do estabelecimento** do `admin.html` dá para editar 
 da loja, taxa de entrega, dias de funcionamento, horário de abertura/fechamento,
 pausar a loja imediatamente e pausar em datas específicas (ex.: feriado).
 Tudo vale em tempo real para os clientes e fica salvo como documento especial
-`__config_loja__` na mesma coleção `cardapio_produtos` — sem precisar de nova
+`config-loja` na mesma coleção `cardapio_produtos` — sem precisar de nova
 regra no Firestore. Em dia pausado, o cardápio mostra o aviso e bloqueia pedidos.

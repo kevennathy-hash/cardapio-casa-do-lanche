@@ -221,7 +221,7 @@ const SEED = [
    flavors:["Acerola","Maracujá","Goiaba"], order:7}
 ];
 
-const CONFIG_ID = "__config_loja__";
+const CONFIG_ID = "config-loja";
 const DEFAULT_CONFIG = {
   storeName: "Casa do Lanche", deliveryFee: 300,
   openDays: [0,4,5,6], openTime: "18:00", closeTime: "22:00",
@@ -364,17 +364,22 @@ function fillStoreForm(){
   renderPauseList();
 }
 function readStoreForm(){
+  const feeRaw = String($("storeFee").value || "").trim();
+  const fee = parseFloat(feeRaw.includes(",")
+    ? feeRaw.replace(/\./g, "").replace(",", ".") : feeRaw);
+  const time = (v, fallback) => /^\d{2}:\d{2}$/.test(v || "") ? v : fallback;
   return {
     type: "config_loja",
-    storeName: $("storeName").value.trim() || "Casa do Lanche",
-    deliveryFee: Math.max(0, Math.round(
-      parseFloat(String($("storeFee").value).replace(",", ".")) * 100) || 0),
-    openDays: [...document.querySelectorAll("#storeDays input:checked")]
-      .map(cb => Number(cb.value)),
-    openTime: $("storeOpen").value || "18:00",
-    closeTime: $("storeClose").value || "22:00",
-    paused: $("storePaused").checked,
-    pausedDates: [...storeConfig.pausedDates].sort()
+    storeName: String($("storeName").value || "").trim() || "Casa do Lanche",
+    deliveryFee: Number.isFinite(fee) ? Math.max(0, Math.round(fee * 100)) : 300,
+    openDays: [...new Set([...document.querySelectorAll("#storeDays input:checked")]
+      .map(cb => Number(cb.value)).filter(d => Number.isInteger(d) && d >= 0 && d <= 6))].sort(),
+    openTime: time($("storeOpen").value, "18:00"),
+    closeTime: time($("storeClose").value, "22:00"),
+    paused: $("storePaused").checked === true,
+    pausedDates: [...new Set((Array.isArray(storeConfig.pausedDates)
+      ? storeConfig.pausedDates : [])
+      .filter(d => typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d)))].sort()
   };
 }
 async function saveStoreConfig(successText){
@@ -393,7 +398,8 @@ async function saveStoreConfig(successText){
     showMsg(successText || "Informações da loja salvas! Já vale para os clientes. ✅");
     return true;
   } catch (err) {
-    showMsg("Erro ao salvar informações da loja: " + err.code, false);
+    showMsg("Erro ao salvar informações da loja (" + (err.code || "sem código") + "): " +
+      (err.message || err), false);
     return false;
   }
 }
