@@ -63,6 +63,24 @@
   .card.out-stock{border-color:#f3b8b8;box-shadow:0 0 0 2px #f8cccc}
   .stock-alert{border-radius:12px;padding:13px 15px;font-weight:700;line-height:1.5;margin:12px 0;display:none}
   .stock-alert.on{display:block;background:#fff3cd;color:#6b4a00;border:1px solid #f0d48a}
+  .order-card{border-left:8px solid var(--line)}
+  .order-card.novo{border-left-color:var(--brand);box-shadow:0 0 0 3px #f8cccc}
+  .order-card.preparando{border-left-color:var(--yellow)}
+  .order-card.pronto{border-left-color:var(--green)}
+  .order-head{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between}
+  .order-num{font-size:1.25rem;font-weight:900}
+  .status-badge{display:inline-block;border-radius:999px;padding:5px 13px;font-weight:800;font-size:.88rem;background:var(--bg);border:1.5px solid var(--line)}
+  .status-badge.aguardando{background:#fde7e7;color:#a51212;border-color:#f3b8b8}
+  .status-badge.aceito{background:#fff3cd;color:#8a5a00;border-color:#f0d48a}
+  .status-badge.pronto{background:#e2f6e9;color:#0b6e39;border-color:#9fd8b4}
+  .status-badge.saiu{background:#e3f0ff;color:#14509e;border-color:#a9c8f5}
+  .order-items{line-height:1.6;margin:10px 0}
+  .order-meta{color:var(--muted);line-height:1.55;font-size:.95rem}
+  .order-total{font-size:1.15rem;font-weight:900}
+  .chips{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+  .chips button{background:var(--bg);border:1.5px solid var(--line);border-radius:999px;padding:9px 15px;min-height:42px}
+  .chips button.on{background:#141414;color:var(--yellow);border-color:#141414}
+  .new-badge{background:var(--brand);color:#fff;border-radius:999px;padding:2px 9px;font-size:.82rem;margin-left:6px}
 </style>
 </head>
 <body>
@@ -96,6 +114,22 @@
       <button class="ghost" id="seedBtn" type="button">Publicar cardápio inicial</button>
       <button class="ghost" id="logoutBtn" type="button">Sair</button>
     </div>
+    <article class="card" id="ordersCard">
+      <h2 style="margin-top:0">🧾 Pedidos <span class="new-badge hidden" id="newOrdersBadge">0 novos</span></h2>
+      <p class="hint">Pedidos do cardápio em tempo real. Aceite, prepare e clique em
+        <b>Pedido pronto</b> — pedidos de entrega passam para o entregador aceitar.</p>
+      <div class="chips" id="orderFilters">
+        <button type="button" data-filter="ativos" class="on">Ativos</button>
+        <button type="button" data-filter="aguardando">⏳ Novos</button>
+        <button type="button" data-filter="aceito">👨‍🍳 Preparando</button>
+        <button type="button" data-filter="pronto">✅ Prontos</button>
+        <button type="button" data-filter="saiu">🛵 Saiu</button>
+        <button type="button" data-filter="fim">Entregues/recusados</button>
+        <button type="button" data-filter="todos">Todos</button>
+      </div>
+      <p class="hint" id="ordersStatus">Carregando pedidos…</p>
+      <div id="orderList"></div>
+    </article>
     <article class="card" id="storeCard">
       <h2 style="margin-top:0">🏪 Informações do estabelecimento</h2>
       <p class="hint">Nome, taxa, dias/horário e pausas. Salvar vale na hora para os clientes.</p>
@@ -184,6 +218,10 @@ service cloud.firestore {
     }
   }
 }</pre>
+      <p class="hint"><b>Pedidos (cliente + Admin + entregador):</b> crie também o login do
+        entregador em Authentication → Users e publique o bloco da coleção
+        <code>pedidos</code> das regras (veja o README do repositório), trocando
+        <code>ENTREGADOR_EMAIL_AQUI</code> pelo e-mail do entregador.</p>
       <p class="hint">⚠️ Se esse banco já tiver outras coleções em uso (app de delivery),
         <b>não apague as regras existentes</b>: adicione apenas o bloco
         <code>match /cardapio_produtos/{produto} { ... }</code> dentro das regras atuais.</p>
@@ -195,7 +233,7 @@ service cloud.firestore {
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
 import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged }
   from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
-import { getFirestore, collection, doc, setDoc, deleteDoc, onSnapshot, getDocs }
+import { getFirestore, collection, doc, setDoc, deleteDoc, updateDoc, onSnapshot, getDocs, query, orderBy, limit, serverTimestamp, arrayUnion }
   from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 
 const firebaseConfig = {
@@ -244,6 +282,10 @@ let products = [];
 let storeConfig = {...DEFAULT_CONFIG};
 let configDirty = false;
 let unsub = null;
+let unsubOrders = null;
+let orders = [];
+let orderFilter = "ativos";
+let knownNewOrders = null;
 
 onAuthStateChanged(auth, user => {
   $("loginCard").classList.toggle("hidden", !!user);
@@ -261,7 +303,9 @@ onAuthStateChanged(auth, user => {
     }, err => showMsg("Erro ao ler produtos: " + err.code +
       ". Confira as regras do Firestore (instruções no fim da página).", false));
   }
+  if (user && !unsubOrders) subscribeOrders();
   if (!user && unsub) { unsub(); unsub = null; }
+  if (!user && unsubOrders) { unsubOrders(); unsubOrders = null; }
 });
 
 $("loginForm").addEventListener("submit", async e => {
@@ -569,6 +613,139 @@ async function deleteProduct(card){
     showMsg("Produto excluído.");
   } catch (err) { showMsg("Erro ao excluir: " + err.code, false); }
 }
+
+/* ----- pedidos em tempo real ----- */
+const money = c => "R$ " + ((c||0)/100).toFixed(2).replace(".", ",");
+const STATUS_LABEL = {
+  aguardando:"⏳ Aguardando confirmação", aceito:"👨‍🍳 Preparando",
+  pronto:"✅ Pronto", saiu:"🛵 Saiu para entrega",
+  entregue:"🎉 Entregue", recusado:"❌ Recusado"
+};
+function fmtWhen(ts){
+  const d = ts && ts.toDate ? ts.toDate() : (ts ? new Date(ts) : null);
+  if (!d || isNaN(d)) return "";
+  return d.toLocaleString("pt-BR", {timeZone:"America/Sao_Paulo",
+    day:"2-digit", month:"2-digit", hour:"2-digit", minute:"2-digit"});
+}
+function beep(){
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    [880, 1174].forEach((freq, i) => {
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.frequency.value = freq; o.type = "sine";
+      g.gain.setValueAtTime(0.18, ctx.currentTime + i*0.22);
+      g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + i*0.22 + 0.2);
+      o.connect(g).connect(ctx.destination);
+      o.start(ctx.currentTime + i*0.22); o.stop(ctx.currentTime + i*0.22 + 0.22);
+    });
+  } catch(e) {}
+}
+function subscribeOrders(){
+  const q = query(collection(db, "pedidos"), orderBy("criadoEm", "desc"), limit(100));
+  unsubOrders = onSnapshot(q, snap => {
+    orders = snap.docs.map(d => ({id:d.id, ...d.data()}));
+    const novos = orders.filter(o => o.status === "aguardando");
+    if (knownNewOrders !== null) {
+      const fresh = novos.filter(o => !knownNewOrders.has(o.id));
+      if (fresh.length) {
+        beep();
+        showMsg("🧾 Pedido novo chegou: " +
+          fresh.map(o => "#" + (o.numero || o.id.slice(0,6))).join(", "));
+      }
+    }
+    knownNewOrders = new Set(novos.map(o => o.id));
+    const badge = $("newOrdersBadge");
+    badge.textContent = novos.length + (novos.length === 1 ? " novo" : " novos");
+    badge.classList.toggle("hidden", !novos.length);
+    renderOrders();
+  }, err => {
+    $("ordersStatus").textContent = "Não foi possível ler os pedidos (" + err.code +
+      "). Confira se a regra da coleção pedidos foi publicada no Firestore.";
+  });
+}
+function orderVisible(o){
+  if (orderFilter === "todos") return true;
+  if (orderFilter === "ativos")
+    return ["aguardando","aceito","pronto","saiu"].includes(o.status);
+  if (orderFilter === "fim") return ["entregue","recusado"].includes(o.status);
+  return o.status === orderFilter;
+}
+function renderOrders(){
+  const list = orders.filter(orderVisible);
+  $("ordersStatus").textContent = orders.length
+    ? list.length + " pedido(s) nesta lista · " + orders.length + " no total (últimos 100)."
+    : "Nenhum pedido ainda. Quando um cliente enviar pelo cardápio, aparece aqui na hora.";
+  const rank = {aguardando:0, aceito:1, pronto:2, saiu:3, entregue:4, recusado:5};
+  list.sort((a,b) => (rank[a.status]??9) - (rank[b.status]??9));
+  $("orderList").innerHTML = list.map(o => {
+    const itens = (o.itens || []).map(it =>
+      "• " + it.qtd + "x " + esc(it.nome) + (it.sabor ? " (" + esc(it.sabor) + ")" : "") +
+      " — " + money(it.preco * it.qtd)).join("<br>");
+    const btns = [];
+    if (o.status === "aguardando") {
+      btns.push(`<button class="green" type="button" data-order-act="aceito" data-id="${o.id}">✅ Aceitar pedido</button>`);
+      btns.push(`<button class="danger" type="button" data-order-act="recusado" data-id="${o.id}">Recusar</button>`);
+    } else if (o.status === "aceito") {
+      btns.push(`<button class="green" type="button" data-order-act="pronto" data-id="${o.id}">✅ Pedido pronto</button>`);
+      btns.push(`<button class="danger" type="button" data-order-act="recusado" data-id="${o.id}">Recusar</button>`);
+    } else if (o.status === "pronto" && o.tipo === "retirada") {
+      btns.push(`<button class="green" type="button" data-order-act="entregue" data-id="${o.id}">🎉 Retirado pelo cliente</button>`);
+    } else if (o.status === "pronto") {
+      btns.push(`<span class="hint">🛵 Aguardando o entregador aceitar no painel dele.</span>`);
+    } else if (o.status === "saiu") {
+      btns.push(`<span class="hint">🛵 Com o entregador${o.entregadorEmail ? " (" + esc(o.entregadorEmail) + ")" : ""}.</span>`);
+      btns.push(`<button class="ghost" type="button" data-order-act="entregue" data-id="${o.id}">Marcar entregue</button>`);
+    }
+    return `<article class="card order-card ${o.status === "aguardando" ? "novo" : o.status === "aceito" ? "preparando" : o.status === "pronto" ? "pronto" : ""}">
+      <div class="order-head">
+        <span class="order-num">#${esc(o.numero || o.id.slice(0,6))}</span>
+        <span class="status-badge ${esc(o.status)}">${STATUS_LABEL[o.status] || esc(o.status)}</span>
+      </div>
+      <div class="order-meta">
+        ${o.tipo === "retirada" ? "🏪 Retirada no local" : "🛵 Entrega"} ·
+        ${esc(o.nome || "Cliente")} · ${fmtWhen(o.criadoEm)}
+        ${o.tipo !== "retirada" && o.endereco ? "<br>📍 " + esc(o.endereco) : ""}
+        ${o.observacao ? "<br>📝 " + esc(o.observacao) : ""}
+        ${o.status === "recusado" && o.motivoRecusa ? "<br>Motivo: " + esc(o.motivoRecusa) : ""}
+      </div>
+      <div class="order-items">${itens}</div>
+      <div class="order-meta">Subtotal ${money(o.subtotal)}${o.taxa ? " · Taxa " + money(o.taxa) : ""}</div>
+      <div class="order-total">Total ${money(o.total)} · 💵 Dinheiro${o.trocoPara ? " (troco para " + money(o.trocoPara) + ")" : ""}</div>
+      <div class="actions">${btns.join("")}</div>
+    </article>`;
+  }).join("");
+  document.querySelectorAll("[data-order-act]").forEach(btn =>
+    btn.addEventListener("click", () => changeOrderStatus(btn.dataset.id, btn.dataset.orderAct)));
+}
+async function changeOrderStatus(id, status){
+  const patch = {status, atualizadoEm: serverTimestamp(),
+    historico: arrayUnion({status, em: Date.now(), por: auth.currentUser?.email || "admin"})};
+  if (status === "aceito") patch.aceitoEm = serverTimestamp();
+  if (status === "pronto") patch.prontoEm = serverTimestamp();
+  if (status === "entregue") patch.entregueEm = serverTimestamp();
+  if (status === "recusado") {
+    const motivo = prompt("Motivo da recusa (opcional — o cliente vê):", "");
+    if (motivo === null) return;
+    patch.motivoRecusa = motivo.trim();
+    patch.recusadoEm = serverTimestamp();
+  }
+  try {
+    await updateDoc(doc(db, "pedidos", id), patch);
+    const o = orders.find(x => x.id === id);
+    showMsg("Pedido #" + (o?.numero || "") + ": " + (STATUS_LABEL[status] || status) + " ✅" +
+      (status === "pronto" && o?.tipo !== "retirada"
+        ? " Já está disponível para o entregador." : ""));
+  } catch (err) {
+    showMsg("Erro ao atualizar o pedido (" + err.code + "). Confira a regra da coleção pedidos.", false);
+  }
+}
+document.querySelectorAll("#orderFilters [data-filter]").forEach(btn =>
+  btn.addEventListener("click", () => {
+    orderFilter = btn.dataset.filter;
+    document.querySelectorAll("#orderFilters [data-filter]").forEach(b =>
+      b.classList.toggle("on", b === btn));
+    renderOrders();
+  }));
 </script>
 </body>
 </html>

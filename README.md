@@ -8,7 +8,11 @@ a partir deste repositório (sem comando de build, diretório de saída `/`).
   produtos embutidos no próprio arquivo (fallback).
 - `admin.html` — página separada de edição: foto, preço, unidades em estoque,
   ativo/esgotado e sabores/tipos (refrigerantes, sucos etc.). O que salvar aqui
-  vale na hora para todos os clientes.
+  vale na hora para todos os clientes. Também tem o painel **Pedidos** em tempo
+  real (aceitar/recusar, pedido pronto, entregue/retirado).
+- `entregador.html` — painel do entregador (login próprio): pedidos prontos para
+  entrega, aceitar um por um, marcar entregue e abrir a rota no Google Maps
+  (A = Casa do Lanche, B/C/D… = endereços na ordem aceita).
 
 Funcionamento: quinta a domingo, 18h às 22h (America/Sao_Paulo), com bloqueio
 de pedidos fora do horário (dias/horário/pausas editáveis no Admin).
@@ -17,7 +21,19 @@ retirada sem taxa e sem mínimo). Cliente tem busca, favoritos (localStorage),
 seção "Mais vendidos" (marcada no Admin) e pode instalar como app (PWA:
 `manifest.webmanifest` + `sw.js` network-first + ícones da logo).
 Admin avisa estoque baixo (≤5) e esgotados.
-Pedidos pelo WhatsApp (98) 98449-2232. Imagens meramente ilustrativas.
+Pedidos entram pelo próprio cardápio (coleção `pedidos` no Firestore) e o
+cliente acompanha o status na página; WhatsApp (98) 98449-2232 continua como
+alternativa/contato. Pagamento por enquanto só em dinheiro (com troco opcional).
+Imagens meramente ilustrativas.
+
+## Sistema de pedidos (cliente + Admin + entregador)
+
+Fluxo de status: `aguardando` (cliente enviou) → `aceito` (Admin aceitou,
+preparando) → `pronto` (Admin clicou "Pedido pronto"; entrega fica disponível
+para o entregador, retirada aguarda o cliente) → `saiu` (entregador aceitou o
+pedido, um por um) → `entregue`. Admin pode recusar (`recusado`) com motivo
+opcional, que o cliente vê. Tudo em tempo real (`onSnapshot`) nos três
+painéis/APKs. Notificações push (OneSignal) ficam para uma etapa futura.
 
 ## Primeiro acesso ao Admin (uma única vez)
 
@@ -34,7 +50,7 @@ Pedidos pelo WhatsApp (98) 98449-2232. Imagens meramente ilustrativas.
 
 ## Regras de segurança do Firestore
 
-Leitura pública só do cardápio; escrita só para quem estiver logado:
+Leitura pública só do cardápio; escrita do cardápio só do Admin; pedidos conforme o bloco `pedidos`:
 
 ```
 rules_version = '2';
@@ -42,7 +58,30 @@ service cloud.firestore {
   match /databases/{database}/documents {
     match /cardapio_produtos/{produto} {
       allow read: if true;
-      allow write: if request.auth != null;
+      allow write: if request.auth != null
+        && request.auth.token.email == 'topjogosc@gmail.com';
+    }
+    match /pedidos/{pedido} {
+      // Cliente acompanha o próprio pedido pelo ID (get), sem listar os outros.
+      allow get: if true;
+      // Só Admin e entregador listam todos os pedidos.
+      allow list: if request.auth != null
+        && request.auth.token.email in ['topjogosc@gmail.com', 'ENTREGADOR_EMAIL_AQUI'];
+      // Cliente cria o pedido (sem login), sempre começando como "aguardando".
+      allow create: if request.resource.data.status == 'aguardando'
+        && request.resource.data.pagamento == 'dinheiro'
+        && request.resource.data.itens is list
+        && request.resource.data.itens.size() > 0
+        && request.resource.data.itens.size() <= 50
+        && request.resource.data.total is number
+        && request.resource.data.nome is string
+        && request.resource.data.nome.size() > 0
+        && request.resource.data.nome.size() <= 80;
+      // Só Admin e entregador mudam o status.
+      allow update: if request.auth != null
+        && request.auth.token.email in ['topjogosc@gmail.com', 'ENTREGADOR_EMAIL_AQUI'];
+      allow delete: if request.auth != null
+        && request.auth.token.email == 'topjogosc@gmail.com';
     }
     match /{document=**} {
       allow read, write: if false;
@@ -51,9 +90,14 @@ service cloud.firestore {
 }
 ```
 
+> ⚠️ **Troque `ENTREGADOR_EMAIL_AQUI`** (nas duas linhas) pelo e-mail do login
+> do entregador criado no Firebase Authentication. Sem publicar esse bloco,
+> os pedidos não gravam e o cliente cai para o WhatsApp.
+>
 > ⚠️ Se esse banco já tiver outras coleções em uso (app de delivery), **não
-> apague as regras existentes**: adicione apenas o bloco
-> `match /cardapio_produtos/{produto} { ... }` dentro das regras atuais.
+> apague as regras existentes**: adicione apenas os blocos
+> `match /cardapio_produtos/{produto} { ... }` e `match /pedidos/{pedido} { ... }`
+> dentro das regras atuais (antes do `match /{document=**}` de negação, se houver).
 
 ## Como funciona a edição
 

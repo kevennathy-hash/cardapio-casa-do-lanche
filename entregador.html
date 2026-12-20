@@ -1,0 +1,336 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="robots" content="noindex,nofollow" />
+<meta name="theme-color" content="#141414" />
+<title>Casa do Lanche — Entregador</title>
+<style>
+  :root{--bg:#fff7ec;--surface:#fff;--ink:#2b1608;--muted:#7a5c48;--line:#f0ddc6;
+    --brand:#c81e1e;--yellow:#fec200;--green:#128c4a;--blue:#14509e;--radius:16px}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+    font-family:system-ui,-apple-system,"Segoe UI",sans-serif;padding-bottom:40px}
+  header{background:#141414;color:var(--yellow);border-bottom:6px solid var(--yellow);
+    padding:20px 16px;text-align:center}
+  header h1{margin:0;font-size:1.5rem}
+  header p{margin:6px 0 0;font-weight:600;color:#ffe9a8}
+  .wrap{max-width:860px;margin:0 auto;padding:16px}
+  .card{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);
+    padding:16px;margin-bottom:14px;box-shadow:0 8px 24px rgba(90,40,0,.10)}
+  label{display:block;font-weight:700;font-size:.9rem;margin:10px 0 5px}
+  input[type=email],input[type=password]{width:100%;border:1.5px solid var(--line);
+    border-radius:11px;padding:11px 12px;min-height:46px;font:inherit;background:var(--bg);color:var(--ink)}
+  button,a.btn{border:0;border-radius:12px;font-weight:800;padding:12px 18px;min-height:48px;
+    cursor:pointer;font:inherit;text-decoration:none;display:inline-flex;align-items:center;
+    justify-content:center;gap:8px}
+  .primary{background:var(--brand);color:#fff;width:100%}
+  .green{background:var(--green);color:#fff;flex:1}
+  .dark{background:#141414;color:var(--yellow)}
+  .ghost{background:var(--bg);border:1.5px solid var(--line);color:var(--ink)}
+  .maps{background:var(--blue);color:#fff;width:100%;font-size:1.05rem}
+  .toolbar{display:flex;flex-wrap:wrap;gap:10px;margin:14px 0}
+  .toolbar button{flex:1;min-width:140px}
+  .msg{padding:12px 14px;border-radius:12px;font-weight:700;margin:12px 0;display:none}
+  .msg.ok{display:block;background:#e2f6e9;color:#0b6e39}
+  .msg.err{display:block;background:#fde7e7;color:#a51212}
+  .hint{color:var(--muted);font-size:.92rem;line-height:1.5}
+  .hidden{display:none !important}
+  .order-card{border-left:8px solid var(--green)}
+  .order-card.mine{border-left-color:var(--blue)}
+  .order-head{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between}
+  .order-num{font-size:1.3rem;font-weight:900}
+  .letter{display:inline-grid;place-items:center;width:38px;height:38px;border-radius:50%;
+    background:var(--blue);color:#fff;font-weight:900;font-size:1.1rem;margin-right:8px;vertical-align:middle}
+  .status-badge{display:inline-block;border-radius:999px;padding:5px 13px;font-weight:800;
+    font-size:.88rem;background:#e2f6e9;color:#0b6e39;border:1.5px solid #9fd8b4}
+  .status-badge.saiu{background:#e3f0ff;color:var(--blue);border-color:#a9c8f5}
+  .addr{font-size:1.08rem;font-weight:800;line-height:1.45;margin:8px 0}
+  .order-items{line-height:1.6;margin:8px 0}
+  .order-meta{color:var(--muted);line-height:1.55;font-size:.95rem}
+  .order-total{font-size:1.18rem;font-weight:900}
+  .actions{display:flex;gap:10px;margin-top:14px;flex-wrap:wrap}
+  .actions .green{flex:1}
+  .check{display:flex;align-items:center;gap:9px;font-weight:700;margin-top:12px}
+  .check input{width:22px;height:22px}
+  h2.sec{margin:22px 0 4px}
+</style>
+</head>
+<body>
+<header>
+  <h1>🛵 Casa do Lanche — Entregador</h1>
+  <p>Pedidos prontos para entregar, um por um, com rota no Google Maps.</p>
+</header>
+
+<div class="wrap">
+  <div class="msg" id="msg" role="status" aria-live="polite"></div>
+
+  <section class="card" id="loginCard">
+    <h2 style="margin-top:0">Entrar</h2>
+    <form id="loginForm">
+      <label for="email">E-mail do entregador</label>
+      <input type="email" id="email" autocomplete="username" required placeholder="entregador@email.com" />
+      <label for="password">Senha</label>
+      <input type="password" id="password" autocomplete="current-password" required placeholder="Sua senha" />
+      <div style="height:14px"></div>
+      <button class="primary" type="submit" id="loginBtn">Entrar</button>
+    </form>
+    <p class="hint">O login do entregador é criado pelo administrador no Firebase
+      Authentication (e-mail e senha), igual ao login do Admin.</p>
+  </section>
+
+  <section id="driverArea" class="hidden">
+    <div class="toolbar">
+      <button class="ghost" id="logoutBtn" type="button">Sair</button>
+    </div>
+
+    <article class="card" id="routeCard">
+      <h2 style="margin-top:0">🗺️ Minha rota</h2>
+      <p class="hint" id="routeInfo">Aceite os pedidos prontos abaixo, um por um.
+        A rota monta sozinha: <b>A</b> = Casa do Lanche, depois <b>B, C, D…</b>
+        nos endereços, na ordem que você aceitou.</p>
+      <label class="check">
+        <input type="checkbox" id="returnStore" />
+        Voltar para a Casa do Lanche no fim da rota
+      </label>
+      <div style="height:12px"></div>
+      <a class="btn maps hidden" id="mapsBtn" target="_blank" rel="noopener">🗺️ Abrir rota no Google Maps</a>
+    </article>
+
+    <h2 class="sec">🛵 Comigo (aceitos)</h2>
+    <p class="hint" id="mineStatus">Nenhum pedido aceito ainda.</p>
+    <div id="mineList"></div>
+
+    <h2 class="sec">✅ Prontos para entrega</h2>
+    <p class="hint" id="readyStatus">Carregando pedidos…</p>
+    <div id="readyList"></div>
+
+    <h2 class="sec">🎉 Entregues por mim</h2>
+    <p class="hint" id="doneStatus">Nenhuma entrega concluída ainda.</p>
+    <div id="doneList"></div>
+  </section>
+</div>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
+import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged }
+  from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
+import { getFirestore, collection, doc, updateDoc, onSnapshot, query, orderBy, limit,
+  serverTimestamp, arrayUnion }
+  from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+
+const firebaseConfig = {
+  apiKey: "AIzaSyDOVyVu9YqyAEolhgUUAP7AypGFvhDKOBQ",
+  authDomain: "gen-lang-client-0007053652.firebaseapp.com",
+  projectId: "gen-lang-client-0007053652",
+  storageBucket: "gen-lang-client-0007053652.firebasestorage.app",
+  messagingSenderId: "630032462516",
+  appId: "1:630032462516:web:5cbeff9c7f512468e6dde1"
+};
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app, "ai-studio-44c20e01-5845-4ebe-9b23-879498db07e2");
+const STORE_ADDRESS = "Rua da Piçarra, 181, Centro, Pirapemas-MA";
+
+const $ = id => document.getElementById(id);
+const msg = $("msg");
+function showMsg(text, ok=true){
+  msg.textContent = text;
+  msg.className = "msg " + (ok ? "ok" : "err");
+  msg.scrollIntoView({behavior:"smooth", block:"center"});
+}
+const esc = s => String(s ?? "").replace(/[&<>"]/g,
+  c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const money = c => "R$ " + ((c||0)/100).toFixed(2).replace(".", ",");
+const letter = i => i < 26 ? String.fromCharCode(65 + i) : "A" + (i - 25);
+
+let orders = [];
+let unsub = null;
+let knownReady = null;
+
+function beep(){
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    [880, 1174].forEach((freq, i) => {
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.frequency.value = freq; o.type = "sine";
+      g.gain.setValueAtTime(0.18, ctx.currentTime + i*0.22);
+      g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + i*0.22 + 0.2);
+      o.connect(g).connect(ctx.destination);
+      o.start(ctx.currentTime + i*0.22); o.stop(ctx.currentTime + i*0.22 + 0.22);
+    });
+  } catch(e) {}
+}
+
+onAuthStateChanged(auth, user => {
+  $("loginCard").classList.toggle("hidden", !!user);
+  $("driverArea").classList.toggle("hidden", !user);
+  if (user && !unsub) {
+    const q = query(collection(db, "pedidos"), orderBy("criadoEm", "desc"), limit(100));
+    unsub = onSnapshot(q, snap => {
+      orders = snap.docs.map(d => ({id:d.id, ...d.data()}));
+      const ready = readyOrders();
+      if (knownReady !== null) {
+        const fresh = ready.filter(o => !knownReady.has(o.id));
+        if (fresh.length) {
+          beep();
+          showMsg("🛵 Pedido pronto para entrega: " +
+            fresh.map(o => "#" + (o.numero || o.id.slice(0,6))).join(", "));
+        }
+      }
+      knownReady = new Set(ready.map(o => o.id));
+      render();
+    }, err => {
+      $("readyStatus").textContent = "Não foi possível ler os pedidos (" + err.code +
+        "). Confira se a regra da coleção pedidos foi publicada com o seu e-mail de entregador.";
+    });
+  }
+  if (!user && unsub) { unsub(); unsub = null; knownReady = null; }
+});
+
+$("loginForm").addEventListener("submit", async e => {
+  e.preventDefault();
+  $("loginBtn").disabled = true;
+  try {
+    await signInWithEmailAndPassword(auth, $("email").value.trim(), $("password").value);
+    showMsg("Login feito! ✅");
+  } catch (err) {
+    showMsg("Não foi possível entrar (" + err.code + "). Confira e-mail/senha do entregador.", false);
+  } finally { $("loginBtn").disabled = false; }
+});
+$("logoutBtn").addEventListener("click", () => signOut(auth));
+$("returnStore").addEventListener("change", render);
+
+function readyOrders(){
+  return orders.filter(o => o.status === "pronto" && o.tipo !== "retirada");
+}
+function mineOrders(){
+  const email = auth.currentUser?.email || "";
+  return orders
+    .filter(o => o.status === "saiu" && o.entregadorEmail === email)
+    .sort((a,b) => (a.saiuEm?.toMillis?.() || a.aceiteOrdem || 0) -
+                    (b.saiuEm?.toMillis?.() || b.aceiteOrdem || 0));
+}
+function doneOrders(){
+  const email = auth.currentUser?.email || "";
+  return orders.filter(o => o.status === "entregue" && o.entregadorEmail === email);
+}
+function mapsRouteUrl(stops, returnToStore){
+  // A = loja (origem), B/C/D... = endereços na ordem aceita.
+  const enc = encodeURIComponent;
+  let destination, waypoints;
+  if (returnToStore) {
+    destination = STORE_ADDRESS;
+    waypoints = stops;
+  } else {
+    destination = stops[stops.length - 1];
+    waypoints = stops.slice(0, -1);
+  }
+  let url = "https://www.google.com/maps/dir/?api=1&travelmode=driving" +
+    "&origin=" + enc(STORE_ADDRESS) +
+    "&destination=" + enc(destination);
+  if (waypoints.length) url += "&waypoints=" + waypoints.map(enc).join("|");
+  return url;
+}
+function orderCard(o, opts = {}){
+  const itens = (o.itens || []).map(it =>
+    "• " + it.qtd + "x " + esc(it.nome) + (it.sabor ? " (" + esc(it.sabor) + ")" : "") +
+    " — " + money(it.preco * it.qtd)).join("<br>");
+  const badge = o.status === "saiu"
+    ? '<span class="status-badge saiu">🛵 Comigo</span>'
+    : o.status === "entregue"
+      ? '<span class="status-badge">🎉 Entregue</span>'
+      : '<span class="status-badge">✅ Pronto</span>';
+  const btn = opts.action === "accept"
+    ? `<button class="green" type="button" data-accept="${o.id}">🛵 Aceitar este pedido</button>`
+    : opts.action === "deliver"
+      ? `<button class="green" type="button" data-deliver="${o.id}">🎉 Marcar entregue</button>`
+      : "";
+  const single = o.endereco
+    ? `<a class="btn ghost" target="_blank" rel="noopener"
+         href="https://www.google.com/maps/dir/?api=1&travelmode=driving&origin=${encodeURIComponent(STORE_ADDRESS)}&destination=${encodeURIComponent(o.endereco)}">📍 Maps</a>`
+    : "";
+  return `<article class="card order-card ${opts.mine ? "mine" : ""}">
+    <div class="order-head">
+      <span>${opts.letter ? `<span class="letter">${opts.letter}</span>` : ""}<span class="order-num">#${esc(o.numero || o.id.slice(0,6))}</span></span>
+      ${badge}
+    </div>
+    <div class="addr">📍 ${esc(o.endereco || "Sem endereço")}</div>
+    <div class="order-meta">👤 ${esc(o.nome || "Cliente")}${o.observacao ? "<br>📝 " + esc(o.observacao) : ""}</div>
+    <div class="order-items">${itens}</div>
+    <div class="order-total">Receber ${money(o.total)} · 💵 Dinheiro${o.trocoPara ? " (troco para " + money(o.trocoPara) + ")" : ""}</div>
+    ${btn || single ? `<div class="actions">${btn}${single}</div>` : ""}
+  </article>`;
+}
+function render(){
+  const ready = readyOrders();
+  const mine = mineOrders();
+  const done = doneOrders();
+  $("readyStatus").textContent = ready.length
+    ? ready.length + " pedido(s) pronto(s). Aceite um por um para não esquecer nenhum."
+    : "Nenhum pedido pronto agora. Quando a loja marcar “Pedido pronto”, aparece aqui na hora.";
+  $("readyList").innerHTML = ready.map(o => orderCard(o, {action:"accept"})).join("");
+  $("mineStatus").textContent = mine.length
+    ? mine.length + " pedido(s) com você, na ordem da rota (B, C, D…)."
+    : "Nenhum pedido aceito ainda.";
+  $("mineList").innerHTML = mine.map((o,i) =>
+    orderCard(o, {action:"deliver", mine:true, letter:letter(i+1)})).join("");
+  $("doneStatus").textContent = done.length
+    ? done.length + " entrega(s) concluída(s) por você."
+    : "Nenhuma entrega concluída ainda.";
+  $("doneList").innerHTML = done.map(o => orderCard(o, {})).join("");
+  const stops = mine.map(o => o.endereco).filter(Boolean);
+  const btn = $("mapsBtn");
+  if (stops.length) {
+    btn.href = mapsRouteUrl(stops, $("returnStore").checked);
+    btn.classList.remove("hidden");
+    btn.textContent = "🗺️ Abrir rota no Google Maps (" + (stops.length + 1) + " pontos: A" +
+      stops.map((_,i) => ", " + letter(i+1)).join("") + ")";
+    $("routeInfo").innerHTML = "<b>A</b> = Casa do Lanche · " +
+      stops.map((addr,i) => "<b>" + letter(i+1) + "</b> = " + esc(addr)).join(" · ") +
+      ($("returnStore").checked ? " · volta para a loja no fim." : "");
+  } else {
+    btn.classList.add("hidden");
+    $("routeInfo").innerHTML = "Aceite os pedidos prontos abaixo, um por um. " +
+      "A rota monta sozinha: <b>A</b> = Casa do Lanche, depois <b>B, C, D…</b> " +
+      "nos endereços, na ordem que você aceitou.";
+  }
+  document.querySelectorAll("[data-accept]").forEach(b =>
+    b.addEventListener("click", () => acceptOrder(b.dataset.accept)));
+  document.querySelectorAll("[data-deliver]").forEach(b =>
+    b.addEventListener("click", () => deliverOrder(b.dataset.deliver)));
+}
+async function acceptOrder(id){
+  try {
+    await updateDoc(doc(db, "pedidos", id), {
+      status: "saiu",
+      entregadorEmail: auth.currentUser?.email || "",
+      saiuEm: serverTimestamp(),
+      aceiteOrdem: Date.now(),
+      atualizadoEm: serverTimestamp(),
+      historico: arrayUnion({status:"saiu", em:Date.now(), por:auth.currentUser?.email || "entregador"})
+    });
+    const o = orders.find(x => x.id === id);
+    showMsg("Pedido #" + (o?.numero || "") + " aceito! Ele entrou na sua rota. 🛵");
+  } catch (err) {
+    showMsg("Erro ao aceitar (" + err.code + "). Confira a regra da coleção pedidos.", false);
+  }
+}
+async function deliverOrder(id){
+  try {
+    await updateDoc(doc(db, "pedidos", id), {
+      status: "entregue",
+      entregueEm: serverTimestamp(),
+      atualizadoEm: serverTimestamp(),
+      historico: arrayUnion({status:"entregue", em:Date.now(), por:auth.currentUser?.email || "entregador"})
+    });
+    const o = orders.find(x => x.id === id);
+    showMsg("Pedido #" + (o?.numero || "") + " entregue! 🎉");
+  } catch (err) {
+    showMsg("Erro ao marcar entregue (" + err.code + ").", false);
+  }
+}
+</script>
+</body>
+</html>
