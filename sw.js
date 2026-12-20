@@ -1,7 +1,7 @@
 // Service worker do cardápio Casa do Lanche.
 // HTML: network-first (sempre busca a versão nova; cache só como reserva offline).
 // Ícones/manifest: cache-first.
-const CACHE = "casa-do-lanche-v2";
+const CACHE = "casa-do-lanche-v3";
 const CORE = ["/", "/index.html", "/manifest.webmanifest", "/icon.svg"];
 
 self.addEventListener("install", (event) => {

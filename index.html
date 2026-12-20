@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-<meta name="color-scheme" content="light dark" />
+<meta name="color-scheme" content="light" />
 <meta name="description" content="Cardápio digital da Casa do Lanche, em Pirapemas-MA. Monte sua sacola, envie o pedido e acompanhe o status." />
 <link rel="icon" type="image/svg+xml" href="/icon.svg" />
 <link rel="apple-touch-icon" href="/icon.svg" />
 <link rel="manifest" href="/manifest.webmanifest" />
-<meta name="theme-color" content="#141414" />
+<meta name="theme-color" content="#fff6e5" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -313,11 +313,229 @@
   .myorder-empty button{border:0;border-radius:999px;background:var(--brand);color:#fff;
     font-weight:800;font-size:.98rem;padding:13px 24px;min-height:50px}
   @media(prefers-reduced-motion:reduce){*{transition:none !important;scroll-behavior:auto}}
+
+  /* ---------- Redesign aprovado (mockups): creme + amarelo/preto ---------- */
+  :root{
+    --bg:#fff6e5; --surface:#fffdf8; --surface-2:#fff1d6; --ink:#171310; --muted:#7d7469;
+    --line:#f1e2c8; --brand:#171310; --brand-ink:#fff; --accent:#ffc400; --accent-ink:#171310;
+    --green:#159947; --green-dark:#0d7a38; --chip:#fff0c2;
+    --shadow:0 12px 28px rgba(122,82,0,.10); --radius:24px;
+  }
+  @media (prefers-color-scheme: dark){
+    :root{--bg:#fff6e5;--surface:#fffdf8;--surface-2:#fff1d6;--ink:#171310;--muted:#7d7469;
+      --line:#f1e2c8;--brand:#171310;--accent:#ffc400;--chip:#fff0c2;--shadow:0 12px 28px rgba(122,82,0,.10)}
+  }
+  body{background:
+    radial-gradient(560px 300px at 108% -60px, rgba(255,196,0,.55), rgba(255,196,0,0) 62%),
+    radial-gradient(420px 260px at -18% 340px, rgba(255,214,92,.28), rgba(255,214,92,0) 65%),
+    var(--bg)}
+  .wrap{max-width:1080px;padding:0 18px}
+
+  /* Hero: logo original sobre creme, onda amarela no canto */
+  .hero{background:transparent;color:var(--ink);border-bottom:0;text-align:left;position:relative;overflow:hidden}
+  .hero .content{padding:22px 0 8px}
+  .hero img.logo{width:min(300px,72vw);margin:0;filter:drop-shadow(0 10px 18px rgba(122,82,0,.16))}
+  .status{background:#e9f9ee;color:#0d7a38;border:1.5px solid #9fe3b4;border-radius:999px;
+    padding:8px 16px;font-size:.92rem;margin-top:16px}
+  .status .dot{background:#22c55e}
+  .status.open .dot{background:#22c55e;box-shadow:0 0 0 4px rgba(34,197,94,.22)}
+  body.is-closed .status{background:#fff1d6;color:#8a5a00;border-color:#ffd66b}
+  body.is-closed .status .dot{background:#f59e0b}
+  .hero .sub{margin:14px 0 0;color:var(--ink);font-size:1rem;max-width:32em}
+  .hero .org{color:var(--muted)}
+  .install-btn{background:var(--ink);color:var(--accent);box-shadow:0 10px 22px rgba(23,19,16,.18)}
+  /* Nas outras abas: só a logo, compacta, como nos mockups */
+  body:not([data-tab="inicio"]) .hero .content{padding:16px 0 2px}
+  body:not([data-tab="inicio"]) .hero img.logo{width:min(210px,54vw);margin:0 auto}
+  body:not([data-tab="inicio"]) .hero{text-align:center}
+  body:not([data-tab="inicio"]) .hero .status,
+  body:not([data-tab="inicio"]) .hero .sub,
+  body:not([data-tab="inicio"]) .hero .org,
+  body:not([data-tab="inicio"]) .hero .install-btn{display:none !important}
+
+  .closed-banner{background:#171310;border-radius:24px}
+  .closed-banner p{color:#ffe9b8}
+
+  /* Faixa de informações: cards brancos + destaque delivery */
+  .info{gap:12px;padding-top:16px}
+  .info .card{border:0;border-radius:24px;padding:16px 18px}
+  .info .ico{background:var(--accent);color:var(--ink);border-radius:50%;width:44px;height:44px}
+  .info .card:last-child{background:#171310;color:#fff}
+  .info .card:last-child span{color:#ffe9b8}
+  .info .card:last-child b{color:#fff}
+
+  /* Busca arredondada */
+  .searchbar{border:0;border-radius:999px;padding:5px 5px 5px 20px;margin-top:18px;background:#fff}
+  .searchbar .clear{background:var(--accent);color:var(--ink);border-radius:999px;padding:10px 18px}
+
+  /* Categorias em pílulas */
+  .catnav{background:transparent;backdrop-filter:none;border-bottom:0;margin-top:6px}
+  .catnav .row{padding:10px 0 4px;gap:10px}
+  .catnav a{background:#fff;border:0;border-radius:999px;padding:12px 22px;min-height:48px;
+    box-shadow:0 8px 20px rgba(122,82,0,.10);font-weight:800}
+  .catnav a#bestNav{background:#171310;color:#fff}
+  .catnav a:active{background:var(--chip)}
+
+  section.cat{padding-top:26px}
+  section.cat h2{font-size:1.9rem;letter-spacing:-.02em}
+  section.cat h2::after{content:"";display:block;width:64px;height:5px;border-radius:99px;
+    background:var(--accent);margin-top:6px}
+  section.cat p.hint{margin-top:8px}
+  .illustrative-note{padding-top:12px}
+
+  /* Cards de produto: foto no topo, grade de 2 colunas */
+  .items{grid-template-columns:1fr 1fr;gap:14px}
+  @media(min-width:900px){.items{grid-template-columns:repeat(3,1fr)}}
+  .item{flex-direction:column;border:0;border-radius:24px;background:#fff}
+  .item .thumb{width:100%;align-self:auto}
+  .item .thumb img{height:150px;min-height:0}
+  @media(min-width:700px){.item .thumb img{height:190px}}
+  .item .body{padding:14px 16px 16px;gap:5px}
+  .item h3{font-size:1.12rem;font-weight:800}
+  .item .desc{font-size:.9rem}
+  .price{color:var(--ink);font-size:1.28rem}
+  body[data-tab="favoritos"] .price{color:#d92323}
+  .add{background:var(--accent);color:var(--ink);border-radius:999px;padding:11px 18px;
+    box-shadow:0 6px 14px rgba(255,196,0,.45)}
+  .add:not(:disabled)::after{content:" ＋";font-weight:900}
+  .add:disabled{background:#e7ddcb;color:#8a7d68;box-shadow:none}
+  .fav-btn{background:#171310;color:#fff;border:0;width:44px;height:44px;top:12px;right:12px}
+  .fav-btn.on{color:#ff3b30;border-color:transparent}
+  .best-badge{background:#171310;color:var(--accent)}
+  .soldout-badge{background:#171310}
+  .stepper{background:#fff;border:1.5px solid var(--line);border-radius:999px;padding:3px}
+  .stepper button{background:var(--accent);color:var(--ink);border-radius:50%;width:38px;height:38px}
+  .stepper button[data-dec]{background:#fff;color:var(--ink)}
+  .flavor{border-radius:999px;background:#fff}
+
+  /* Sacola */
+  #bag{background:transparent;border:0;box-shadow:none;max-width:760px;margin-top:4px}
+  .bag-head{padding:10px 2px 4px;align-items:flex-end}
+  .bag-head h2{font-size:2.3rem;letter-spacing:-.03em}
+  .bag-head h2::after{content:"";display:block;width:72px;height:6px;border-radius:99px;background:var(--accent);margin-top:6px}
+  .bag-count{color:var(--muted);font-weight:700}
+  .bag-scroll{padding:14px 0 22px}
+  .line{background:#fff;border:0;border-radius:24px;padding:14px;margin-bottom:12px;
+    box-shadow:var(--shadow);gap:14px}
+  .line .thumb2{flex:none;width:86px;height:86px;border-radius:18px;object-fit:cover}
+  .line .name{font-size:1.08rem;font-weight:800}
+  .line .ltotal{font-size:1.18rem}
+  .bag-empty,.bag-closed{background:#fff;border:0;border-radius:24px;box-shadow:var(--shadow);padding:30px 20px}
+  .totals{background:#fff;border-radius:24px;padding:18px 20px;box-shadow:var(--shadow);margin-top:4px}
+  .totals .grand{border-top:1px solid var(--line);align-items:center}
+  .totals .grand span:last-child{background:var(--accent);border-radius:14px;padding:4px 16px;font-size:1.35rem}
+  form.checkout{gap:14px}
+  .field input[type=text],.field input[type=number],.field textarea{
+    border:1.5px solid var(--line);border-radius:16px;background:#fff;padding:14px 16px}
+  .seg .opt{border:0;border-radius:20px;background:#fff;padding:16px 10px;min-height:64px;
+    box-shadow:var(--shadow);font-size:1.02rem}
+  .seg input:checked + .opt{background:var(--accent);color:var(--ink);border:0}
+  .seg input:checked + .opt small{color:#5c4a00}
+  .finish{background:linear-gradient(180deg,#ffd21f,#ffc400);color:var(--ink);border-radius:20px;
+    font-size:1.18rem;min-height:64px;text-transform:uppercase;letter-spacing:.02em;
+    box-shadow:0 14px 28px rgba(255,196,0,.45)}
+  .finish:active{background:#f5b800}
+  .finish:disabled{background:#e7ddcb;color:#8a7d68;box-shadow:none}
+  .whats-alt{background:#fff;border:1.5px solid #bfe8cc;color:#0d7a38;border-radius:20px;min-height:54px}
+  .min-warning,.order-error{border-radius:18px}
+
+  /* Meu pedido: linha do tempo */
+  .myorder{background:transparent;border:0;box-shadow:none;padding:6px 0 10px;margin:8px 0 0}
+  .myorder-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap}
+  .myorder h2{font-size:2.3rem;letter-spacing:-.03em;margin:0}
+  .myorder h2::after{content:"";display:block;width:72px;height:6px;border-radius:99px;background:var(--accent);margin-top:6px}
+  .myorder .num{background:#ffe9a8;color:var(--ink);border-radius:16px;padding:10px 18px;
+    font-size:1.15rem;font-weight:900;white-space:nowrap}
+  .myorder .subtitle{color:var(--muted);margin:12px 0 18px;font-size:1rem}
+  .myorder .subtitle b{color:var(--ink)}
+  .timeline{background:#fff;border-radius:28px;box-shadow:var(--shadow);padding:24px 22px}
+  .steps{display:block;margin:0}
+  .step{position:relative;display:flex;gap:16px;padding:0 0 26px}
+  .step:last-child{padding-bottom:2px}
+  .step::before{content:"";position:absolute;left:25px;top:56px;bottom:2px;width:4px;border-radius:99px;
+    background:repeating-linear-gradient(180deg,#e5d9c3 0 6px,transparent 6px 12px)}
+  .step:last-child::before{display:none}
+  .step.done::before{background:var(--accent)}
+  .step .dot2{flex:none;width:54px;height:54px;border-radius:50%;display:grid;place-items:center;
+    background:#efe9dd;color:#9a8f7d;font-size:1.35rem;z-index:1}
+  .step.done .dot2{background:var(--accent);color:var(--ink)}
+  .step.now .dot2{background:var(--accent);color:var(--ink);width:64px;height:64px;font-size:1.7rem;
+    box-shadow:0 0 0 8px rgba(255,196,0,.22)}
+  .step.now::before{left:30px;top:70px}
+  .step .txt{flex:1;min-width:0;padding-top:4px}
+  .step.now .txt{background:#fff3cf;border:1.5px dashed #f0c94e;border-radius:20px;padding:14px 16px}
+  .step .t{font-weight:900;font-size:1.18rem;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  .step .d{color:var(--muted);margin-top:3px;line-height:1.4}
+  .step .badge{margin-left:auto;font-size:.82rem;font-weight:800;border-radius:999px;padding:5px 12px;
+    background:#efe9dd;color:#8a7d68;white-space:nowrap}
+  .step.done .badge{background:#d9f5e2;color:#0d7a38}
+  .step.now .badge{background:var(--accent);color:var(--ink)}
+  .order-summary{background:#fff;border-radius:28px;box-shadow:var(--shadow);padding:22px;margin-top:16px}
+  .order-summary h3{margin:0 0 14px;font-size:1.3rem;font-weight:900}
+  .sum-line{display:flex;justify-content:space-between;gap:14px;padding:10px 0;border-bottom:1px dashed var(--line)}
+  .sum-line .q{color:var(--muted);font-size:.9rem}
+  .sum-total{display:flex;justify-content:space-between;align-items:center;gap:14px;
+    background:#ffe9a8;border-radius:16px;padding:12px 18px;margin-top:14px;font-weight:900;font-size:1.2rem}
+  .order-addr{background:#fff;border-radius:24px;box-shadow:var(--shadow);padding:18px 20px;margin-top:16px;
+    display:flex;gap:14px;align-items:flex-start}
+  .order-addr .pin{flex:none;width:48px;height:48px;border-radius:50%;background:var(--accent);
+    display:grid;place-items:center;font-size:1.3rem}
+  .myorder .acts{margin-top:18px}
+  .myorder .acts a{flex:1;justify-content:center;background:#16a34a;color:#fff;border:0;border-radius:20px;
+    min-height:60px;font-size:1.08rem;box-shadow:0 12px 24px rgba(22,163,74,.32)}
+  .myorder .acts button{border-radius:20px;background:#fff;min-height:60px}
+  .myorder-empty{border:0;border-radius:28px}
+
+  /* Meus dados */
+  #profilePanel{background:transparent;border:0;box-shadow:none;max-width:760px;padding:8px 18px 24px}
+  .profile-head h2{font-size:2.3rem;letter-spacing:-.03em}
+  .profile-head h2::after{content:"";display:block;width:72px;height:6px;border-radius:99px;background:var(--accent);margin-top:6px}
+  .profile .hint2{font-size:1rem}
+  .greeting{background:linear-gradient(120deg,#ffd21f,#ffc400);border-radius:28px;padding:22px;
+    display:flex;gap:16px;align-items:center;box-shadow:0 14px 28px rgba(255,196,0,.4);margin-bottom:16px}
+  .greeting .avatar{flex:none;width:72px;height:72px;border-radius:50%;background:#fff;
+    display:grid;place-items:center;font-size:2rem}
+  .greeting b{font-size:1.6rem;display:block;letter-spacing:-.02em}
+  .greeting span{color:#5c4a00;font-weight:600}
+  .profile form{background:#fff;border-radius:28px;box-shadow:var(--shadow);padding:22px}
+  .profile .save{background:linear-gradient(180deg,#ffd21f,#ffc400);color:var(--ink);border-radius:20px;
+    min-height:60px;font-size:1.1rem;box-shadow:0 12px 24px rgba(255,196,0,.4)}
+  .profile .erase{border-radius:20px;color:#b91c1c;background:#fff}
+  .profile .saved-msg{background:#e9f9ee;border-color:#9fe3b4;border-radius:16px}
+  .privacy-note{background:#fff6da;border-radius:20px;padding:16px 18px;color:#6b5510;
+    font-weight:600;line-height:1.45}
+
+  footer{border-top:0}
+  .empty-results{background:#fff;border-radius:28px;box-shadow:var(--shadow)}
+
+  /* Menu inferior como nos mockups */
+  .tabbar{background:rgba(255,253,248,.96);border-top:1px solid var(--line);
+    box-shadow:0 -10px 28px rgba(122,82,0,.12);padding-top:8px}
+  .tab-btn{color:#8a7d68;font-size:.74rem;min-height:62px;border-radius:18px}
+  .tab-btn .ico{font-size:1.3rem;width:46px;height:34px;display:grid;place-items:center;border-radius:999px}
+  .tab-btn.on{background:transparent;color:var(--ink)}
+  .tab-btn.on .ico{background:var(--accent);box-shadow:0 6px 14px rgba(255,196,0,.5)}
+  .tab-btn.on::after{content:"";width:26px;height:4px;border-radius:99px;background:var(--accent);margin-top:2px}
+  .tab-badge{background:#e02424;top:0;right:calc(50% - 30px)}
+  .tab-dot{background:#e02424}
+
+  .item .foot{flex-wrap:wrap}
+  .line{flex-wrap:wrap}
+  .line .ltotal{margin-left:auto}
+  @media(max-width:480px){
+    .item .thumb img{height:128px}
+    .item .body{padding:12px}
+    .add{padding:10px 14px;font-size:.9rem}
+    .price{font-size:1.12rem}
+    .line .thumb2{width:72px;height:72px}
+    .bag-head h2,.myorder h2,.profile-head h2{font-size:2rem}
+    .step .badge{margin-left:0}
+  }
 </style>
 </head>
 <body data-tab="inicio">
 
-<header class="hero tab-home-only">
+<header class="hero">
   <div class="content">
     <div class="wrap">
       <h1 class="sr-only" id="storeTitle">Casa do Lanche — Pirapemas-MA</h1>
@@ -357,22 +575,22 @@
 <nav class="catnav tab-home-only" aria-label="Categorias do cardápio">
   <div class="wrap"><div class="row">
     <a href="#mais-vendidos" id="bestNav" class="hidden">🔥 Mais vendidos</a>
-    <a href="#lanches">Lanches</a>
-    <a href="#porcoes">Porções</a>
-    <a href="#bebidas">Bebidas</a>
+    <a href="#lanches">🍔 Lanches</a>
+    <a href="#porcoes">🍟 Porções</a>
+    <a href="#bebidas">🥤 Bebidas</a>
   </div></div>
 </nav>
 
 <div class="wrap" id="contentWrap">
   <div class="searchbar" id="searchBar" role="search">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-    <input type="search" id="searchInput" placeholder="Buscar produto… ex.: hambúrguer, suco" aria-label="Buscar produtos" autocomplete="off" />
+    <input type="search" id="searchInput" placeholder="Buscar no cardápio…" aria-label="Buscar produtos" autocomplete="off" />
     <button type="button" class="clear hidden" id="searchClear">Limpar</button>
   </div>
   <section class="myorder" id="myOrder" aria-live="polite">
-    <h2>🧾 Meu pedido <span class="num" id="myOrderNum"></span></h2>
-    <div id="myOrderStatus"></div>
-    <div class="steps" id="myOrderSteps"></div>
+    <div class="myorder-head"><h2>Meu pedido</h2><span class="num" id="myOrderNum"></span></div>
+    <p class="subtitle" id="myOrderStatus">Acompanhe o status do seu pedido em tempo real.</p>
+    <div class="timeline"><div class="steps" id="myOrderSteps"></div></div>
     <div class="items2" id="myOrderItems"></div>
     <div class="acts">
       <a id="myOrderWhats" href="https://wa.me/5598984492232" target="_blank" rel="noopener">💬 Falar no WhatsApp</a>
@@ -393,6 +611,7 @@
     <aside class="bag" id="bag" aria-label="Sacola e finalização do pedido">
       <div class="bag-head">
         <h2>Sua sacola</h2>
+        <span class="bag-count" id="bagCount"></span>
       </div>
       <div class="bag-scroll">
         <div class="bag-closed hidden" id="bagClosed" role="status"></div>
@@ -484,7 +703,9 @@
   <div class="profile-head">
     <h2 id="profileTitle">Meus dados</h2>
   </div>
-  <p class="hint2">Salve seu nome e endereço para o pedido já vir preenchido na próxima visita. Fica guardado só neste aparelho.</p>
+  <p class="hint2">Suas informações para entrega rápida. Salve nome e endereço para o pedido já vir preenchido.</p>
+  <div class="greeting"><span class="avatar" aria-hidden="true">👤</span>
+    <div><b id="profileGreeting">Olá!</b><span>Bom ter você aqui! 👋</span></div></div>
   <form id="profileForm" novalidate>
     <div class="field">
       <label for="profName">Seu nome</label>
@@ -497,6 +718,7 @@
     <div class="saved-msg" id="profileMsg" role="status" aria-live="polite"></div>
     <button type="submit" class="save">Salvar meus dados</button>
     <button type="button" class="erase" id="profileErase">Apagar dados salvos</button>
+    <div class="privacy-note">🛡️ Seus dados ficam salvos só neste aparelho.</div>
   </form>
 </section>
 
@@ -789,7 +1011,7 @@
       });
       if(found.length){
         addSection("resultados",
-          favOnly ? "♥ Meus favoritos" : "Resultados da busca",
+          favOnly ? "Meus favoritos ❤️" : "Resultados da busca",
           found.length + (found.length===1 ? " produto encontrado." : " produtos encontrados."),
           found);
       } else {
@@ -805,7 +1027,7 @@
       }
       return;
     }
-    addSection("mais-vendidos", "🔥 Mais vendidos", "Os queridinhos de quem pede aqui.", best);
+    addSection("mais-vendidos", "Mais vendidos", "Os queridinhos de quem pede aqui. 🔥", best);
     CATEGORIES.forEach(function(cat){
       addSection(cat.id, cat.title, cat.hint,
         PRODUCTS.filter(function(p){ return p.cat===cat.id; }));
@@ -892,6 +1114,7 @@
       var atStock = p.stock!=null && qtyOfProduct(p.id)>=p.stock;
       lines +=
       "<div class='line'>" +
+        "<img class='thumb2' src='"+p.img+"' alt='' loading='lazy'>" +
         "<div class='info2'><div class='name'>"+esc(label)+"</div>" +
         "<div class='unit'>"+money(p.price)+" cada</div></div>" +
         "<span class='stepper'>" +
@@ -903,6 +1126,7 @@
       "</div>";
     });
     $("bagLines").innerHTML = lines;
+    $("bagCount").textContent = n ? (n + (n===1 ? " item" : " itens")) : "";
 
     $("tSub").textContent = money(sub);
     $("tFeeLabel").textContent = delivery() ? "Taxa de entrega" : "Retirada no local";
@@ -1045,6 +1269,8 @@
     if(p.addr && !$("custAddr").value) $("custAddr").value = p.addr;
     $("profName").value = p.name;
     $("profAddr").value = p.addr;
+    var g = $("profileGreeting");
+    if(g) g.textContent = p.name ? ("Olá, " + p.name.split(" ")[0]) : "Olá!";
   }
   function openProfile(){ showTab("dados"); }
   function closeProfile(){ showTab("inicio"); }
@@ -1053,6 +1279,8 @@
     var name = $("profName").value.trim();
     var addr = $("profAddr").value.trim();
     storeProfile(name, addr);
+    var g2 = $("profileGreeting");
+    if(g2) g2.textContent = name ? ("Olá, " + name.split(" ")[0]) : "Olá!";
     if(name) $("custName").value = name;
     if(addr) $("custAddr").value = addr;
     var msg = $("profileMsg");
@@ -1064,6 +1292,7 @@
   $("profileErase").addEventListener("click", function(){
     storeProfile("", "");
     $("profName").value = ""; $("profAddr").value = "";
+    var g3 = $("profileGreeting"); if(g3) g3.textContent = "Olá!";
     $("custName").value = ""; $("custAddr").value = "";
     var msg = $("profileMsg");
     msg.textContent = "Dados apagados deste aparelho.";
@@ -1074,11 +1303,11 @@
   /* ----- meu pedido: status em tempo real ----- */
   var ORDER_KEY = "casaDoLancheUltimoPedido";
   var STATUS_FLOW = [
-    {id:"aguardando", label:"⏳ Aguardando confirmação"},
-    {id:"aceito", label:"👨‍🍳 Preparando"},
-    {id:"pronto", label:"✅ Pronto"},
-    {id:"saiu", label:"🛵 Saiu para entrega"},
-    {id:"entregue", label:"🎉 Entregue"}
+    {id:"aguardando", label:"Pedido recebido", icon:"✓", desc:"A loja recebeu seu pedido e já vai confirmar."},
+    {id:"aceito", label:"Preparando", icon:"👨‍🍳", desc:"Seu lanche está sendo preparado."},
+    {id:"pronto", label:"Pronto", icon:"✅", desc:"Seu pedido está pronto."},
+    {id:"saiu", label:"Saiu para entrega", icon:"🛵", desc:"Seu pedido está a caminho."},
+    {id:"entregue", label:"Entregue", icon:"🚩", desc:"Pedido entregue. Bom apetite!"}
   ];
   function statusInfo(o){
     if(o.status === "recusado")
@@ -1106,26 +1335,45 @@
       o.status === "entregue" || o.status === "recusado");
     $("myOrderNum").textContent = o.numero ? ("#" + o.numero) : "";
     var info = statusInfo(o);
-    $("myOrderStatus").innerHTML = "<b>" + esc(info.title) + "</b><br>" +
-      "<span style='color:var(--muted)'>" + esc(info.text) + "</span>";
+    $("myOrderStatus").innerHTML = "<b>" + esc(info.title) + "</b> · " + esc(info.text);
     var flow = STATUS_FLOW.filter(function(st){
       return o.tipo === "retirada" ? st.id !== "saiu" : true;
     });
     var idx = -1;
     flow.forEach(function(st,i){ if(st.id === o.status) idx = i; });
-    $("myOrderSteps").innerHTML = o.status === "recusado" ? "" : flow.map(function(st,i){
+    $("myOrderSteps").innerHTML = o.status === "recusado"
+      ? "<div class='step now'><span class='dot2'>❌</span><div class='txt'>" +
+        "<div class='t'>Pedido recusado<span class='badge'>Recusado</span></div>" +
+        "<div class='d'>" + esc(o.motivoRecusa ? ("Motivo: " + o.motivoRecusa)
+          : "A loja não conseguiu aceitar este pedido. Fale no WhatsApp.") + "</div></div></div>"
+      : flow.map(function(st,i){
       var cls = i < idx ? "done" : i === idx ? "now" : "";
-      var label = (o.tipo === "retirada" && st.id === "entregue") ? "🎉 Retirado" : st.label;
-      return "<span class='" + cls + "'>" + esc(label) + "</span>";
+      var label = (o.tipo === "retirada" && st.id === "entregue") ? "Retirado" : st.label;
+      var desc = (o.tipo === "retirada" && st.id === "pronto")
+        ? "Pronto para retirada. Pode vir buscar!" : st.desc;
+      var badge = i < idx ? "Concluído" : i === idx ? "Em andamento" : "Aguardando";
+      var icon = i < idx ? "✓" : st.icon;
+      return "<div class='step " + cls + "'><span class='dot2'>" + icon + "</span>" +
+        "<div class='txt'><div class='t'>" + esc(label) +
+        "<span class='badge'>" + badge + "</span></div>" +
+        "<div class='d'>" + esc(desc) + "</div></div></div>";
     }).join("");
     var items = (o.itens || []).map(function(it){
-      return "• " + it.qtd + "x " + esc(it.nome) + (it.sabor ? " (" + esc(it.sabor) + ")" : "") +
-        " — " + money(it.preco * it.qtd);
-    }).join("<br>");
-    $("myOrderItems").innerHTML = items +
-      "<br><b>Total: " + money(o.total || 0) + "</b> · Dinheiro" +
-      (o.trocoPara ? " (troco para " + money(o.trocoPara) + ")" : "") +
-      "<br>" + (o.tipo === "retirada" ? "Retirada no local" : "Entrega: " + esc(o.endereco || ""));
+      return "<div class='sum-line'><div>" + esc(it.nome) +
+        (it.sabor ? " (" + esc(it.sabor) + ")" : "") +
+        "<div class='q'>" + it.qtd + (it.qtd===1 ? " unidade" : " unidades") + "</div></div>" +
+        "<b>" + money(it.preco * it.qtd) + "</b></div>";
+    }).join("");
+    $("myOrderItems").innerHTML =
+      "<div class='order-summary'><h3>🛍️ Resumo do pedido</h3>" + items +
+      "<div class='sum-line'><span>Pagamento</span><span>Dinheiro" +
+      (o.trocoPara ? " (troco para " + money(o.trocoPara) + ")" : "") + "</span></div>" +
+      "<div class='sum-total'><span>🏷️ Total</span><span>" + money(o.total || 0) + "</span></div></div>" +
+      "<div class='order-addr'><span class='pin'>📍</span><div><b>" +
+      (o.tipo === "retirada" ? "Retirada no local" : "Endereço de entrega") + "</b><br>" +
+      "<span style='color:var(--muted)'>" +
+      (o.tipo === "retirada" ? "Rua Wilson Ribeiro, 181, Pirapemas-MA" : esc(o.endereco || "")) +
+      "</span></div></div>";
     var msg = "Olá, " + CONFIG.storeName + "! Sobre meu pedido " +
       (o.numero ? "#" + o.numero : "") + " (" + info.title + ")";
     $("myOrderWhats").href = "https://wa.me/" + WHATSAPP + "?text=" + encodeURIComponent(msg);
