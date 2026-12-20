@@ -136,7 +136,8 @@ document.addEventListener("visibilitychange", wake);
 window.addEventListener("online", wake);
 window.addEventListener("focus", wake);
 let ordersSync = "";
-const STORE_ADDRESS = "Rua da Piçarra, 181, Centro, Pirapemas-MA";
+// Nome oficial da rua (apelidada Rua da Piçarra) — é o que o Maps reconhece.
+const STORE_ADDRESS = "Rua Wilson Ribeiro, 181, Centro, Pirapemas-MA";
 
 const $ = id => document.getElementById(id);
 const msg = $("msg");
