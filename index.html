@@ -5,7 +5,14 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="color-scheme" content="light dark" />
 <meta name="description" content="Cardápio digital da Casa do Lanche, em Pirapemas-MA. Monte sua sacola e finalize o pedido pelo WhatsApp." />
-<link rel="icon" href="data:," />
+<link rel="icon" type="image/svg+xml" href="/icon.svg" />
+<link rel="apple-touch-icon" href="/icon.svg" />
+<link rel="manifest" href="/manifest.webmanifest" />
+<meta name="theme-color" content="#141414" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="apple-mobile-web-app-title" content="Casa do Lanche" />
 <title>Casa do Lanche — Cardápio Digital</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -240,6 +247,31 @@
   .profile .saved-msg{display:none;background:var(--chip);border:1px solid var(--line);border-radius:13px;
     padding:11px 14px;font-weight:700;font-size:.93rem;line-height:1.4}
   .profile .saved-msg.on{display:block}
+
+  /* ---------- Busca, favoritos, mais vendidos, pedido mínimo, instalar ---------- */
+  .searchbar{margin-top:16px;display:flex;gap:8px;align-items:center;background:var(--surface);
+    border:1.5px solid var(--line);border-radius:16px;padding:6px 6px 6px 16px;box-shadow:var(--shadow)}
+  .searchbar svg{width:20px;height:20px;flex:none;color:var(--muted)}
+  .searchbar input{flex:1;min-width:0;border:0;background:transparent;color:var(--ink);
+    font-size:1rem;min-height:44px;outline:none}
+  .searchbar .clear{flex:none;border:0;background:var(--surface-2);color:var(--ink);border-radius:11px;
+    font-weight:800;padding:10px 14px;min-height:44px}
+  .catnav button.fav-toggle.on{background:var(--brand);color:#fff;border-color:var(--brand)}
+  .item{position:relative}
+  .fav-btn{position:absolute;top:8px;right:8px;z-index:2;width:42px;height:42px;border-radius:50%;
+    border:1px solid var(--line);background:var(--surface);color:var(--muted);font-size:1.25rem;
+    display:grid;place-items:center;line-height:1;box-shadow:var(--shadow)}
+  .fav-btn.on{color:var(--brand);border-color:var(--brand)}
+  .best-badge{display:inline-block;background:var(--accent);color:var(--accent-ink);border-radius:999px;
+    padding:3px 10px;font-size:.8rem;font-weight:800}
+  .empty-results{text-align:center;color:var(--muted);padding:34px 14px;font-size:1rem;line-height:1.5}
+  .empty-results b{color:var(--ink);display:block;font-size:1.08rem;margin-bottom:4px}
+  .min-warning{background:#fde7e7;color:#a51212;border:1px solid #f3b8b8;border-radius:14px;
+    padding:12px 14px;font-size:.93rem;line-height:1.45;font-weight:700;margin-top:12px}
+  @media(prefers-color-scheme:dark){.min-warning{background:#3d1414;color:#ffb4a8;border-color:#6b2424}}
+  .install-btn{display:inline-flex;align-items:center;gap:8px;background:#141414;color:#fec200;border:0;
+    border-radius:999px;padding:10px 18px;min-height:44px;font-weight:800;font-size:.95rem;margin:14px 0 0 8px}
+  .install-btn:active{transform:scale(.97)}
   @media(prefers-reduced-motion:reduce){*{transition:none !important;scroll-behavior:auto}}
 </style>
 </head>
@@ -256,7 +288,7 @@
       <div><button type="button" class="profile-btn" id="profileBtn" aria-haspopup="dialog">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6.5 8-6.5s8 2.5 8 6.5"/></svg>
         <span id="profileBtnLabel">Meus dados</span>
-      </button></div>
+      </button><button type="button" class="install-btn hidden" id="installBtn">📲 Instalar app</button></div>
     </div>
   </div>
 </header>
@@ -280,13 +312,14 @@
     </div>
     <div class="card">
       <span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h11v9H3zM14 10h4l3 3v3h-7z"/><circle cx="7" cy="18" r="1.8"/><circle cx="17" cy="18" r="1.8"/></svg></span>
-      <div><b id="feeInfo">Entrega por R$ 3,00</b><span>Taxa única somada ao pedido na sacola.</span></div>
+      <div><b id="feeInfo">Entrega por R$ 3,00</b><span id="minInfo">Pedido mínimo para entrega: R$ 15,00. Retirada sem mínimo.</span></div>
     </div>
   </div>
 </div>
 
 <nav class="catnav" aria-label="Categorias do cardápio">
   <div class="wrap"><div class="row">
+    <a href="#mais-vendidos" id="bestNav" class="hidden">🔥 Mais vendidos</a>
     <a href="#lanches">Lanches</a>
     <a href="#porcoes">Porções</a>
     <a href="#bebidas">Bebidas</a>
@@ -294,10 +327,16 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6.5 8-6.5s8 2.5 8 6.5"/></svg>
       Meus dados
     </button>
+    <button type="button" id="favToggle" class="fav-toggle" aria-pressed="false">♥ Favoritos</button>
   </div></div>
 </nav>
 
 <div class="wrap">
+  <div class="searchbar" role="search">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+    <input type="search" id="searchInput" placeholder="Buscar produto… ex.: hambúrguer, suco" aria-label="Buscar produtos" autocomplete="off" />
+    <button type="button" class="clear hidden" id="searchClear">Limpar</button>
+  </div>
   <div class="layout">
     <main id="menu" aria-label="Cardápio">
       <p class="illustrative-note">Imagens meramente ilustrativas.</p>
@@ -325,6 +364,7 @@
             <div class="row"><span id="tFeeLabel">Taxa de entrega</span><span id="tFee">R$ 3,00</span></div>
             <div class="row grand"><span>Total</span><span id="tTotal">R$ 0,00</span></div>
           </div>
+          <div class="min-warning hidden" id="minWarning" role="status" aria-live="polite"></div>
 
           <form class="checkout" id="checkout" novalidate>
             <div class="field" id="fName">
@@ -425,6 +465,7 @@
   var CONFIG = {
     storeName: "Casa do Lanche",
     deliveryFee: 300,
+    minOrder: 1500,
     openDays: [0, 4, 5, 6],
     openTime: "18:00",
     closeTime: "22:00",
@@ -453,6 +494,21 @@
   function indexProducts(){ byId={}; PRODUCTS.forEach(function(p){ byId[p.id]=p; }); }
   indexProducts();
   var cart = {}; // "id|sabor" -> qty (sabor vazio quando não há sabores)
+  var FAV_KEY = "casaDoLancheFavoritos";
+  var favorites = {};
+  try { (JSON.parse(window.localStorage.getItem(FAV_KEY) || "[]") || []).forEach(function(id){ favorites[id]=true; }); } catch(e) {}
+  var searchQuery = "";
+  var favOnly = false;
+  function saveFavorites(){
+    try { window.localStorage.setItem(FAV_KEY, JSON.stringify(Object.keys(favorites))); } catch(e) {}
+  }
+  function normalizeText(t){
+    return String(t||"").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"");
+  }
+  function matchesSearch(p){
+    if(!searchQuery) return true;
+    return normalizeText(p.name+" "+(p.desc||"")).indexOf(normalizeText(searchQuery)) >= 0;
+  }
 
   function money(cents){
     return "R$ " + (cents/100).toFixed(2).replace(".", ",");
@@ -599,43 +655,73 @@
 
   /* ----- render menu ----- */
   var menu = $("menu");
+  function itemCard(p){
+    var sold = isSoldOut(p);
+    var fav = !!favorites[p.id];
+    return "<article class='item"+(sold?" is-soldout":"")+"' data-id='"+p.id+"'>" +
+      "<button type='button' class='fav-btn"+(fav?" on":"")+"' data-fav='"+p.id+"' aria-pressed='"+fav+"' aria-label='"+(fav?"Remover ":"Favoritar ")+esc(p.name)+"'>"+(fav?"♥":"♡")+"</button>" +
+      "<div class='thumb'><img src='"+p.img+"' alt='"+esc(p.alt||p.name)+"' loading='lazy'></div>" +
+      "<div class='body'>" +
+        "<h3>"+esc(p.name)+"</h3><p class='desc'>"+esc(p.desc||"")+"</p>" +
+        (p.bestSeller ? "<span><span class='best-badge'>🔥 Mais vendido</span></span>" : "") +
+        (sold ? "<span><span class='soldout-badge'>Esgotado</span></span>"
+              : (p.stock!=null ? "<span class='stock"+(p.stock<=5?" low":"")+"'>"+(p.stock<=5?("Restam só "+p.stock+"!"):("Em estoque: "+p.stock))+"</span>" : "")) +
+        (p.flavors && p.flavors.length
+          ? "<select class='flavor' data-flavor='"+p.id+"' aria-label='Escolha o sabor de "+esc(p.name)+"'" + (sold?" disabled":"") + ">" +
+            "<option value=''>Escolha o sabor…</option>" +
+            p.flavors.map(function(f){ return "<option value='"+esc(f)+"'>"+esc(f)+"</option>"; }).join("") +
+            "</select>"
+          : "") +
+        "<div class='foot'><span class='price'>"+money(p.price)+"</span>" +
+          "<button class='add' data-add='"+p.id+"' aria-label='Adicionar "+esc(p.name)+" à sacola'>Adicionar</button>" +
+          "<span class='stepper hidden' data-stepper='"+p.id+"'>" +
+            "<button data-dec='"+p.id+"|' aria-label='Diminuir "+esc(p.name)+"'>−</button>" +
+            "<span class='qty' data-qty='"+p.id+"'>0</span>" +
+            "<button data-inc='"+p.id+"|' aria-label='Aumentar "+esc(p.name)+"'>+</button>" +
+          "</span>" +
+        "</div>" +
+      "</div>" +
+    "</article>";
+  }
+  function addSection(id, title, hint, items){
+    if(!items.length) return;
+    var sec = document.createElement("section");
+    sec.className = "cat"; sec.id = id;
+    sec.innerHTML = "<h2>"+esc(title)+"</h2><p class='hint'>"+esc(hint)+"</p><div class='items'>" +
+      items.map(itemCard).join("") + "</div>";
+    menu.appendChild(sec);
+  }
   function buildMenu(){
     menu.querySelectorAll("section.cat").forEach(function(el){ el.remove(); });
-    CATEGORIES.forEach(function(cat){
-      var items = PRODUCTS.filter(function(p){return p.cat===cat.id;});
-      if(!items.length) return;
-      var sec = document.createElement("section");
-      sec.className = "cat"; sec.id = cat.id;
-      var html = "<h2>"+esc(cat.title)+"</h2><p class='hint'>"+esc(cat.hint)+"</p><div class='items'>";
-      items.forEach(function(p){
-        var sold = isSoldOut(p);
-        html +=
-        "<article class='item"+(sold?" is-soldout":"")+"' data-id='"+p.id+"'>" +
-          "<div class='thumb'><img src='"+p.img+"' alt='"+esc(p.alt||p.name)+"' loading='lazy'></div>" +
-          "<div class='body'>" +
-            "<h3>"+esc(p.name)+"</h3><p class='desc'>"+esc(p.desc||"")+"</p>" +
-            (sold ? "<span><span class='soldout-badge'>Esgotado</span></span>"
-                  : (p.stock!=null ? "<span class='stock"+(p.stock<=5?" low":"")+"'>"+(p.stock<=5?("Restam só "+p.stock+"!"):("Em estoque: "+p.stock))+"</span>" : "")) +
-            (p.flavors && p.flavors.length
-              ? "<select class='flavor' data-flavor='"+p.id+"' aria-label='Escolha o sabor de "+esc(p.name)+"'" + (sold?" disabled":"") + ">" +
-                "<option value=''>Escolha o sabor…</option>" +
-                p.flavors.map(function(f){ return "<option value='"+esc(f)+"'>"+esc(f)+"</option>"; }).join("") +
-                "</select>"
-              : "") +
-            "<div class='foot'><span class='price'>"+money(p.price)+"</span>" +
-              "<button class='add' data-add='"+p.id+"' aria-label='Adicionar "+esc(p.name)+" à sacola'>Adicionar</button>" +
-              "<span class='stepper hidden' data-stepper='"+p.id+"'>" +
-                "<button data-dec='"+p.id+"|' aria-label='Diminuir "+esc(p.name)+"'>−</button>" +
-                "<span class='qty' data-qty='"+p.id+"'>0</span>" +
-                "<button data-inc='"+p.id+"|' aria-label='Aumentar "+esc(p.name)+"'>+</button>" +
-              "</span>" +
-            "</div>" +
-          "</div>" +
-        "</article>";
+    var filtering = !!searchQuery || favOnly;
+    var best = PRODUCTS.filter(function(p){ return p.bestSeller; });
+    $("bestNav").classList.toggle("hidden", !best.length || filtering);
+    if(filtering){
+      var found = PRODUCTS.filter(function(p){
+        return matchesSearch(p) && (!favOnly || favorites[p.id]);
       });
-      html += "</div>";
-      sec.innerHTML = html;
-      menu.appendChild(sec);
+      if(found.length){
+        addSection("resultados",
+          favOnly && !searchQuery ? "♥ Meus favoritos" : "Resultados da busca",
+          found.length + (found.length===1 ? " produto encontrado." : " produtos encontrados."),
+          found);
+      } else {
+        var sec = document.createElement("section");
+        sec.className = "cat"; sec.id = "resultados";
+        sec.innerHTML = "<div class='empty-results'><b>" +
+          (favOnly && !searchQuery ? "Nenhum favorito ainda" : "Nada encontrado") + "</b>" +
+          (favOnly && !searchQuery
+            ? "Toque no coração ♡ de um produto para guardar ele aqui."
+            : "Nenhum produto combina com \u201c"+esc(searchQuery)+"\u201d. Tente outro nome ou limpe a busca.") +
+          "</div>";
+        menu.appendChild(sec);
+      }
+      return;
+    }
+    addSection("mais-vendidos", "🔥 Mais vendidos", "Os queridinhos de quem pede aqui.", best);
+    CATEGORIES.forEach(function(cat){
+      addSection(cat.id, cat.title, cat.hint,
+        PRODUCTS.filter(function(p){ return p.cat===cat.id; }));
     });
   }
   buildMenu();
@@ -684,20 +770,22 @@
     // menu steppers
     PRODUCTS.forEach(function(p){
       var q = qtyOfProduct(p.id);
-      var addBtn = menu.querySelector("[data-add='"+p.id+"']");
-      var stepper = menu.querySelector("[data-stepper='"+p.id+"']");
-      var qtyEl = menu.querySelector("[data-qty='"+p.id+"']");
-      if(!addBtn || !stepper) return;
       var hasFlavors = !!(p.flavors && p.flavors.length);
       var sold = isSoldOut(p);
       var atStock = p.stock!=null && q>=p.stock;
-      addBtn.classList.toggle("hidden", q>0 && !hasFlavors);
-      stepper.classList.toggle("hidden", q===0 || hasFlavors);
-      qtyEl.textContent = q;
-      addBtn.disabled = !state.open || sold || atStock;
-      addBtn.textContent = sold ? "Esgotado" : (!state.open ? (state.paused ? "Pausado" : "Fechado") : (atStock ? "Sem estoque" : "Adicionar"));
-      stepper.querySelectorAll("button").forEach(function(b){
-        b.disabled = !state.open || (b.hasAttribute("data-inc") && atStock);
+      menu.querySelectorAll("[data-add='"+p.id+"']").forEach(function(addBtn){
+        addBtn.classList.toggle("hidden", q>0 && !hasFlavors);
+        addBtn.disabled = !state.open || sold || atStock;
+        addBtn.textContent = sold ? "Esgotado" : (!state.open ? (state.paused ? "Pausado" : "Fechado") : (atStock ? "Sem estoque" : "Adicionar"));
+      });
+      menu.querySelectorAll("[data-stepper='"+p.id+"']").forEach(function(stepper){
+        stepper.classList.toggle("hidden", q===0 || hasFlavors);
+        stepper.querySelectorAll("button").forEach(function(b){
+          b.disabled = !state.open || (b.hasAttribute("data-inc") && atStock);
+        });
+      });
+      menu.querySelectorAll("[data-qty='"+p.id+"']").forEach(function(qtyEl){
+        qtyEl.textContent = q;
       });
     });
 
@@ -735,11 +823,24 @@
     feeEl.textContent = delivery() ? money(FEE) : "Grátis";
     feeEl.className = delivery() ? "" : "free";
     $("tTotal").textContent = money(total());
-    $("finishBtn").disabled = !state.open;
-    $("finishLabel").textContent = state.open
-      ? "Finalizar pelo WhatsApp · " + money(total())
-      : state.paused ? "Loja pausada" : "Fechado no momento";
-    if (state.open) {
+    var belowMin = delivery() && CONFIG.minOrder > 0 && sub < CONFIG.minOrder;
+    var missing = belowMin ? CONFIG.minOrder - sub : 0;
+    $("minWarning").classList.toggle("hidden", !(belowMin && n>0));
+    if(belowMin && n>0) $("minWarning").textContent =
+      "Pedido mínimo para entrega: " + money(CONFIG.minOrder) +
+      ". Faltam " + money(missing) + " em produtos para finalizar. " +
+      "Ou escolha retirada no local, sem mínimo.";
+    $("finishBtn").disabled = !state.open || belowMin;
+    $("finishLabel").textContent = !state.open
+      ? (state.paused ? "Loja pausada" : "Fechado no momento")
+      : belowMin ? "Faltam " + money(missing) + " para o mínimo"
+      : "Finalizar pelo WhatsApp · " + money(total());
+    if (state.open && belowMin) {
+      $("finishNote").textContent = "Adicione mais " + money(missing) +
+        " em produtos ou troque para retirada no local.";
+      $("bagEmptyTitle").textContent = "Sacola vazia";
+      $("bagEmptyText").textContent = "Adicione os itens do cardápio para montar seu pedido.";
+    } else if (state.open) {
       $("finishNote").innerHTML = "Ao finalizar, o WhatsApp abre com o pedido já escrito.<br>É só conferir e enviar.";
       $("bagEmptyTitle").textContent = "Sacola vazia";
       $("bagEmptyText").textContent = "Adicione os itens do cardápio para montar seu pedido.";
@@ -768,13 +869,23 @@
   }
 
   document.addEventListener("click", function(e){
+    var favBtn = e.target.closest("[data-fav]");
+    if(favBtn){
+      var fid = favBtn.getAttribute("data-fav");
+      if(favorites[fid]) delete favorites[fid]; else favorites[fid] = true;
+      saveFavorites();
+      buildMenu(); render();
+      return;
+    }
     var t = e.target.closest("[data-add],[data-inc],[data-dec]");
     if(!t) return;
     refreshHours(); // reavalia o horário a cada tentativa
     if(!state.open) return; // fora do horário: não adiciona nem altera quantidades
     if(t.hasAttribute("data-add")){
       var pid = t.getAttribute("data-add"), prod = byId[pid];
-      var sel = menu.querySelector("[data-flavor='"+pid+"']");
+      var card = t.closest(".item");
+      var sel = card ? card.querySelector("[data-flavor='"+pid+"']")
+                     : menu.querySelector("[data-flavor='"+pid+"']");
       var flavor = sel ? sel.value : "";
       if(prod && prod.flavors && prod.flavors.length && !flavor){
         sel.classList.add("err"); sel.focus();
@@ -789,6 +900,25 @@
   });
   document.querySelectorAll("input[name=recebimento]").forEach(function(r){
     r.addEventListener("change", render);
+  });
+
+  /* ----- busca e favoritos ----- */
+  $("searchInput").addEventListener("input", function(){
+    searchQuery = this.value.trim();
+    $("searchClear").classList.toggle("hidden", !searchQuery);
+    buildMenu(); render();
+  });
+  $("searchClear").addEventListener("click", function(){
+    $("searchInput").value = ""; searchQuery = "";
+    this.classList.add("hidden");
+    buildMenu(); render(); $("searchInput").focus();
+  });
+  $("favToggle").addEventListener("click", function(){
+    favOnly = !favOnly;
+    this.classList.toggle("on", favOnly);
+    this.setAttribute("aria-pressed", favOnly ? "true" : "false");
+    buildMenu(); render();
+    if(favOnly) $("menu").scrollIntoView({behavior:"smooth"});
   });
 
   /* ----- bag drawer (mobile) ----- */
@@ -894,6 +1024,11 @@
     refreshHours(); // reavalia o horário ao tentar finalizar
     if(!state.open) return; // fora do horário: não finaliza pelo WhatsApp
     if(count()===0) return;
+    if(delivery() && CONFIG.minOrder > 0 && subtotal() < CONFIG.minOrder){
+      render();
+      $("minWarning").scrollIntoView({behavior:"smooth", block:"center"});
+      return; // abaixo do pedido mínimo para entrega
+    }
     var name = $("custName").value.trim();
     var addr = $("custAddr").value.trim();
     var obs = $("custObs").value.trim();
@@ -951,6 +1086,8 @@
       CONFIG.storeName = cfg.storeName.trim();
     if(typeof cfg.deliveryFee === "number" && cfg.deliveryFee >= 0)
       CONFIG.deliveryFee = Math.round(cfg.deliveryFee);
+    if(typeof cfg.minOrder === "number" && cfg.minOrder >= 0)
+      CONFIG.minOrder = Math.round(cfg.minOrder);
     if(Array.isArray(cfg.openDays))
       CONFIG.openDays = cfg.openDays.map(Number).filter(function(d){ return d>=0 && d<=6; });
     if(/^\d{1,2}:\d{2}$/.test(cfg.openTime || "")) CONFIG.openTime = cfg.openTime;
@@ -966,6 +1103,9 @@
     $("footerHours").textContent = scheduleText();
     $("feeInfo").textContent = FEE > 0 ? "Entrega por " + money(FEE) : "Entrega grátis";
     $("feeOpt").textContent = FEE > 0 ? "taxa de " + money(FEE) : "sem taxa";
+    $("minInfo").textContent = CONFIG.minOrder > 0
+      ? "Pedido mínimo para entrega: " + money(CONFIG.minOrder) + ". Retirada sem mínimo."
+      : "Sem pedido mínimo para entrega. Retirada no local sem taxa.";
     lastHoursKey = "";
     refreshHours();
     render();
@@ -994,6 +1134,7 @@
         alt: p.alt || emb.alt || p.name || "",
         stock: (p.stock === null || p.stock === undefined || p.stock === "") ? null : Number(p.stock),
         active: p.active !== false,
+        bestSeller: p.bestSeller === true,
         flavors: Array.isArray(p.flavors) ? p.flavors.filter(Boolean) : []
       };
     });
@@ -1032,6 +1173,32 @@
   } catch (e) {
     console.warn("Cardápio: Firebase indisponível, usando produtos embutidos.");
   }
+</script>
+<script>
+  // PWA: service worker (network-first no HTML) + botão instalar quando o navegador oferece
+  if ("serviceWorker" in navigator) {
+    window.addEventListener("load", function(){
+      navigator.serviceWorker.register("/sw.js").catch(function(){});
+    });
+  }
+  (function(){
+    var deferred = null;
+    var btn = document.getElementById("installBtn");
+    window.addEventListener("beforeinstallprompt", function(e){
+      e.preventDefault();
+      deferred = e;
+      if (btn) btn.classList.remove("hidden");
+    });
+    if (btn) btn.addEventListener("click", function(){
+      if (!deferred) return;
+      deferred.prompt();
+      deferred.userChoice.then(function(){ deferred = null; btn.classList.add("hidden"); });
+    });
+    window.addEventListener("appinstalled", function(){
+      deferred = null;
+      if (btn) btn.classList.add("hidden");
+    });
+  })();
 </script>
 </body>
 </html>

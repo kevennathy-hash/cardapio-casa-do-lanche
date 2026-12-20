@@ -11,7 +11,12 @@ a partir deste repositório (sem comando de build, diretório de saída `/`).
   vale na hora para todos os clientes.
 
 Funcionamento: quinta a domingo, 18h às 22h (America/Sao_Paulo), com bloqueio
-de pedidos fora do horário. Entrega R$ 3,00, retirada grátis.
+de pedidos fora do horário (dias/horário/pausas editáveis no Admin).
+Entrega R$ 3,00 com pedido mínimo padrão de R$ 15,00 (editável no Admin;
+retirada sem taxa e sem mínimo). Cliente tem busca, favoritos (localStorage),
+seção "Mais vendidos" (marcada no Admin) e pode instalar como app (PWA:
+`manifest.webmanifest` + `sw.js` network-first + ícones da logo).
+Admin avisa estoque baixo (≤5) e esgotados.
 Pedidos pelo WhatsApp (98) 98449-2232. Imagens meramente ilustrativas.
 
 ## Primeiro acesso ao Admin (uma única vez)

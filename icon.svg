@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+<rect width="512" height="512" rx="96" fill="#fec200"/>
+<rect x="26" y="26" width="460" height="460" rx="76" fill="none" stroke="#141414" stroke-width="14"/>
+<g>
+<path d="M116 218c0-62 62-104 140-104s140 42 140 104z" fill="#f59e0b" stroke="#141414" stroke-width="10"/>
+<g fill="#fff7ec"><ellipse cx="196" cy="160" rx="13" ry="7" transform="rotate(-24 196 160)"/><ellipse cx="256" cy="140" rx="13" ry="7"/><ellipse cx="316" cy="160" rx="13" ry="7" transform="rotate(24 316 160)"/></g>
+<path d="M104 232c26 22 44-12 70 8s44-12 70 8 44-12 70 8 44-12 70 8 22-4 24-18v-14H104z" fill="#2e9e4f" stroke="#141414" stroke-width="8"/>
+<rect x="112" y="256" width="288" height="34" rx="17" fill="#7a3b12" stroke="#141414" stroke-width="8"/>
+<path d="M116 302h280c0 34-56 58-140 58s-140-24-140-58z" fill="#f59e0b" stroke="#141414" stroke-width="10"/>
+</g>
+<text x="256" y="430" text-anchor="middle" font-family="Arial, sans-serif" font-size="54" font-weight="900" fill="#141414">Casa do Lanche</text>
+</svg>

@@ -54,6 +54,15 @@
   .pause-list li{display:flex;align-items:center;justify-content:space-between;gap:10px;
     background:var(--bg);border:1px solid var(--line);border-radius:11px;padding:9px 12px;margin-bottom:8px;font-weight:700}
   .pause-list button{padding:8px 12px;min-height:38px}
+  .stock-badge{display:inline-block;border-radius:999px;padding:4px 11px;font-size:.82rem;font-weight:800;margin-top:8px}
+  .stock-badge.low{background:#fff3cd;color:#8a5a00;border:1px solid #f0d48a}
+  .stock-badge.out{background:#fde7e7;color:#a51212;border:1px solid #f3b8b8}
+  .best-badge{display:inline-block;background:#fec200;color:#3a2100;border-radius:999px;
+    padding:4px 11px;font-size:.82rem;font-weight:800;margin:8px 0 0 6px}
+  .card.low-stock{border-color:#f0d48a;box-shadow:0 0 0 2px #ffe9a8}
+  .card.out-stock{border-color:#f3b8b8;box-shadow:0 0 0 2px #f8cccc}
+  .stock-alert{border-radius:12px;padding:13px 15px;font-weight:700;line-height:1.5;margin:12px 0;display:none}
+  .stock-alert.on{display:block;background:#fff3cd;color:#6b4a00;border:1px solid #f0d48a}
 </style>
 </head>
 <body>
@@ -98,12 +107,15 @@
           <input type="number" id="storeFee" step="0.50" min="0" value="3.00" />
         </div>
         <div>
-          <label class="check" style="margin-top:34px">
-            <input type="checkbox" id="storePaused" />
-            Pausar a loja agora (não recebe pedidos)
-          </label>
+          <label for="storeMinOrder">Pedido mínimo para entrega (R$)</label>
+          <input type="number" id="storeMinOrder" step="0.50" min="0" value="15.00" />
+          <p class="hint">Vale só para entrega (retirada sem mínimo). 0 = sem mínimo.</p>
         </div>
       </div>
+      <label class="check">
+        <input type="checkbox" id="storePaused" />
+        Pausar a loja agora (não recebe pedidos)
+      </label>
       <label>Dias de funcionamento</label>
       <div class="days" id="storeDays">
         <label><input type="checkbox" value="1" /> Seg</label>
@@ -138,6 +150,7 @@
         <button class="green" type="button" id="storeSaveBtn">💾 Salvar informações da loja</button>
       </div>
     </article>
+    <div class="stock-alert" id="stockAlert" role="status" aria-live="polite"></div>
     <p class="hint" id="statusLine">Carregando produtos…</p>
     <div id="productList"></div>
   </section>
@@ -223,7 +236,7 @@ const SEED = [
 
 const CONFIG_ID = "config-loja";
 const DEFAULT_CONFIG = {
-  storeName: "Casa do Lanche", deliveryFee: 300,
+  storeName: "Casa do Lanche", deliveryFee: 300, minOrder: 1500,
   openDays: [0,4,5,6], openTime: "18:00", closeTime: "22:00",
   paused: false, pausedDates: []
 };
@@ -275,7 +288,7 @@ $("seedBtn").addEventListener("click", async () => {
     }
     for (const p of SEED) {
       await setDoc(doc(db, "cardapio_produtos", p.id),
-        {...p, img:"", stock:null, active:true});
+        {...p, img:"", stock:null, active:true, bestSeller:false});
     }
     if (!snap.docs.some(d => d.id === CONFIG_ID)) {
       await setDoc(doc(db, "cardapio_produtos", CONFIG_ID),
@@ -292,7 +305,7 @@ $("addBtn").addEventListener("click", async () => {
   try {
     await setDoc(doc(db, "cardapio_produtos", id), {
       cat:"lanches", name:"Novo produto", desc:"", price:1000, img:"",
-      stock:null, active:true, flavors:[], order:products.length + 1
+      stock:null, active:true, bestSeller:false, flavors:[], order:products.length + 1
     });
     showMsg("Produto criado no fim da lista. Edite e salve. ✅");
   } catch (err) { showMsg("Erro ao criar produto: " + err.code, false); }
@@ -355,6 +368,7 @@ function renderPauseList(){
 function fillStoreForm(){
   $("storeName").value = storeConfig.storeName || DEFAULT_CONFIG.storeName;
   $("storeFee").value = ((storeConfig.deliveryFee ?? 300)/100).toFixed(2);
+  $("storeMinOrder").value = ((storeConfig.minOrder ?? 1500)/100).toFixed(2);
   $("storeOpen").value = storeConfig.openTime || "18:00";
   $("storeClose").value = storeConfig.closeTime || "22:00";
   $("storePaused").checked = storeConfig.paused === true;
@@ -363,15 +377,20 @@ function fillStoreForm(){
     cb.checked = days.includes(Number(cb.value)));
   renderPauseList();
 }
+function parseMoneyInput(id){
+  const raw = String($(id).value || "").trim();
+  return parseFloat(raw.includes(",")
+    ? raw.replace(/\./g, "").replace(",", ".") : raw);
+}
 function readStoreForm(){
-  const feeRaw = String($("storeFee").value || "").trim();
-  const fee = parseFloat(feeRaw.includes(",")
-    ? feeRaw.replace(/\./g, "").replace(",", ".") : feeRaw);
+  const fee = parseMoneyInput("storeFee");
+  const minOrder = parseMoneyInput("storeMinOrder");
   const time = (v, fallback) => /^\d{2}:\d{2}$/.test(v || "") ? v : fallback;
   return {
     type: "config_loja",
     storeName: String($("storeName").value || "").trim() || "Casa do Lanche",
     deliveryFee: Number.isFinite(fee) ? Math.max(0, Math.round(fee * 100)) : 300,
+    minOrder: Number.isFinite(minOrder) ? Math.max(0, Math.round(minOrder * 100)) : 1500,
     openDays: [...new Set([...document.querySelectorAll("#storeDays input:checked")]
       .map(cb => Number(cb.value)).filter(d => Number.isInteger(d) && d >= 0 && d <= 6))].sort(),
     openTime: time($("storeOpen").value, "18:00"),
@@ -403,7 +422,7 @@ async function saveStoreConfig(successText){
     return false;
   }
 }
-["storeName","storeFee","storeOpen","storeClose"].forEach(id =>
+["storeName","storeFee","storeMinOrder","storeOpen","storeClose"].forEach(id =>
   $(id).addEventListener("input", () => configDirty = true));
 document.querySelectorAll("#storeDays input").forEach(cb =>
   cb.addEventListener("change", () => configDirty = true));
@@ -426,12 +445,30 @@ async function pauseOn(dateIso){
 $("pauseDateBtn").addEventListener("click", () => pauseOn($("pauseDate").value));
 $("pauseTodayBtn").addEventListener("click", () => pauseOn(todaySP()));
 
+function stockState(p){
+  if (p.active === false || p.stock === 0) return "out";
+  if (p.stock != null && p.stock <= 5) return "low";
+  return "";
+}
 function renderList(){
+  const low = products.filter(p => stockState(p) === "low");
+  const out = products.filter(p => stockState(p) === "out");
+  const alert = $("stockAlert");
+  if (low.length || out.length) {
+    alert.innerHTML = "⚠️ <b>Atenção ao estoque:</b>" +
+      (out.length ? "<br>🔴 Esgotado: " + out.map(p => esc(p.name)).join(", ") : "") +
+      (low.length ? "<br>🟡 Estoque baixo (5 ou menos): " +
+        low.map(p => esc(p.name) + " (" + p.stock + ")").join(", ") : "");
+    alert.classList.add("on");
+  } else {
+    alert.innerHTML = "";
+    alert.classList.remove("on");
+  }
   $("statusLine").textContent = products.length
     ? products.length + " produto(s) no cardápio. Alterações salvas valem na hora para os clientes."
     : "Nenhum produto publicado ainda. Clique em “Publicar cardápio inicial”.";
   $("productList").innerHTML = products.map(p => `
-  <article class="card" data-id="${esc(p.id)}">
+  <article class="card ${stockState(p) === "out" ? "out-stock" : stockState(p) === "low" ? "low-stock" : ""}" data-id="${esc(p.id)}">
     <div class="prod-head">
       <img src="${p.img ? esc(p.img) : ""}" alt="" onerror="this.style.visibility='hidden'"
            onload="this.style.visibility='visible'" />
@@ -440,6 +477,11 @@ function renderList(){
         <input type="text" data-f="name" value="${esc(p.name)}" />
         <label>Descrição</label>
         <input type="text" data-f="desc" value="${esc(p.desc || "")}" />
+        <div>${stockState(p) === "out"
+          ? '<span class="stock-badge out">🔴 Esgotado</span>'
+          : stockState(p) === "low"
+            ? '<span class="stock-badge low">🟡 Estoque baixo: restam ' + p.stock + '</span>' : ""}${p.bestSeller
+          ? '<span class="best-badge">🔥 Mais vendido</span>' : ""}</div>
       </div>
     </div>
     <div class="row">
@@ -475,6 +517,10 @@ function renderList(){
       <input type="checkbox" data-f="active" ${p.active===false?"":"checked"} />
       Produto ativo (desmarque para aparecer como esgotado)
     </label>
+    <label class="check">
+      <input type="checkbox" data-f="bestSeller" ${p.bestSeller?"checked":""} />
+      🔥 Mais vendido (destaque no topo do cardápio do cliente)
+    </label>
     <div class="actions">
       <button class="green" type="button" data-save>💾 Salvar</button>
       <button class="danger" type="button" data-delete>Excluir</button>
@@ -504,6 +550,7 @@ async function saveProduct(card){
       img,
       stock: stockRaw === "" ? null : Math.max(0, parseInt(stockRaw, 10) || 0),
       active: get("active").checked,
+      bestSeller: get("bestSeller").checked,
       flavors: get("flavors").value.split("\n").map(s => s.trim()).filter(Boolean),
       order: current.order ?? 999
     });
