@@ -205,6 +205,41 @@
   .soldout-badge{display:inline-block;background:#6f5b4c;color:#fff;border-radius:999px;
     padding:3px 10px;font-size:.8rem;font-weight:800}
   .item.is-soldout .thumb img{filter:grayscale(.8);opacity:.75}
+
+  /* ---------- Meus dados (perfil do cliente) ---------- */
+  .profile-btn{display:inline-flex;align-items:center;gap:8px;background:#141414;color:#fff;border:0;
+    border-radius:999px;padding:10px 18px;min-height:44px;font-weight:800;font-size:.95rem;margin-top:14px}
+  .profile-btn svg{width:19px;height:19px;flex:none}
+  .profile-btn:active{transform:scale(.97)}
+  .catnav button{flex:none;color:var(--ink);font-weight:800;font-size:.95rem;background:var(--chip);
+    border:1px solid var(--line);border-radius:999px;padding:10px 18px;min-height:42px;display:inline-flex;align-items:center;gap:7px}
+  .catnav button svg{width:17px;height:17px}
+  .profile-scrim{position:fixed;inset:0;background:rgba(15,6,0,.55);z-index:70;opacity:0;pointer-events:none;transition:opacity .25s}
+  .profile-scrim.on{opacity:1;pointer-events:auto}
+  .profile{background:var(--surface);border:1px solid var(--line);box-shadow:var(--shadow);color:var(--ink);
+    position:fixed;left:0;right:0;bottom:0;z-index:80;border-radius:24px 24px 0 0;max-height:92dvh;overflow-y:auto;
+    transform:translateY(105%);transition:transform .3s ease;
+    padding:18px 20px calc(max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)) + 20px)}
+  .profile.on{transform:translateY(0)}
+  @media(min-width:760px){
+    .profile{left:50%;right:auto;bottom:auto;top:50%;width:min(480px,92vw);border-radius:24px;
+      transform:translate(-50%,-46%);opacity:0;pointer-events:none;transition:opacity .25s,transform .25s}
+    .profile.on{transform:translate(-50%,-50%);opacity:1;pointer-events:auto}
+  }
+  .profile-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
+  .profile-head h2{font-family:"Bricolage Grotesque",sans-serif;font-size:1.5rem;margin:0}
+  .profile .close{width:42px;height:42px;border-radius:50%;border:1px solid var(--line);background:var(--surface-2);
+    font-size:1.2rem;color:var(--ink);display:grid;place-items:center;flex:none}
+  .profile .hint2{color:var(--muted);font-size:.93rem;line-height:1.45;margin:8px 0 16px}
+  .profile form{display:grid;gap:15px}
+  .profile .save{width:100%;border:0;border-radius:16px;background:var(--brand);color:#fff;font-weight:800;
+    font-size:1.02rem;padding:15px;min-height:54px}
+  .profile .save:active{transform:scale(.99)}
+  .profile .erase{width:100%;border:1.5px solid var(--line);border-radius:16px;background:transparent;
+    color:var(--brand);font-weight:800;font-size:.98rem;padding:13px;min-height:50px}
+  .profile .saved-msg{display:none;background:var(--chip);border:1px solid var(--line);border-radius:13px;
+    padding:11px 14px;font-weight:700;font-size:.93rem;line-height:1.4}
+  .profile .saved-msg.on{display:block}
   @media(prefers-reduced-motion:reduce){*{transition:none !important;scroll-behavior:auto}}
 </style>
 </head>
@@ -218,6 +253,10 @@
       <div><span class="status" id="statusPill"><span class="dot"></span><span id="statusText">Quinta a domingo · 18h às 22h</span></span></div>
       <p class="sub" id="heroSub">Monte sua sacola e finalize o pedido pelo WhatsApp, sem cadastro.</p>
       <p class="org">Organização: Fátima e Erivan · Pirapemas-MA</p>
+      <div><button type="button" class="profile-btn" id="profileBtn" aria-haspopup="dialog">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6.5 8-6.5s8 2.5 8 6.5"/></svg>
+        <span id="profileBtnLabel">Meus dados</span>
+      </button></div>
     </div>
   </div>
 </header>
@@ -251,6 +290,10 @@
     <a href="#lanches">Lanches</a>
     <a href="#porcoes">Porções</a>
     <a href="#bebidas">Bebidas</a>
+    <button type="button" id="profileBtnNav" aria-haspopup="dialog">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6.5 8-6.5s8 2.5 8 6.5"/></svg>
+      Meus dados
+    </button>
   </div></div>
 </nav>
 
@@ -343,6 +386,29 @@
     Desenvolvedor: topjogosc@gmail.com
   </div>
 </footer>
+
+
+<div class="profile-scrim" id="profileScrim"></div>
+<section class="profile" id="profilePanel" role="dialog" aria-modal="true" aria-labelledby="profileTitle" aria-hidden="true">
+  <div class="profile-head">
+    <h2 id="profileTitle">Meus dados</h2>
+    <button type="button" class="close" id="profileClose" aria-label="Fechar meus dados">✕</button>
+  </div>
+  <p class="hint2">Salve seu nome e endereço para o pedido já vir preenchido na próxima visita. Fica guardado só neste aparelho.</p>
+  <form id="profileForm" novalidate>
+    <div class="field">
+      <label for="profName">Seu nome</label>
+      <input type="text" id="profName" name="nome" autocomplete="name" placeholder="Como podemos te chamar?" />
+    </div>
+    <div class="field">
+      <label for="profAddr">Endereço de entrega</label>
+      <input type="text" id="profAddr" name="endereco" autocomplete="street-address" placeholder="Rua, número e referência" />
+    </div>
+    <div class="saved-msg" id="profileMsg" role="status" aria-live="polite"></div>
+    <button type="submit" class="save">Salvar meus dados</button>
+    <button type="button" class="erase" id="profileErase">Apagar dados salvos</button>
+  </form>
+</section>
 
 <button class="bagbar" id="bagBar" aria-label="Ver sacola">
   <span class="count" id="barCount">0</span>
@@ -682,6 +748,74 @@
   });
   window.addEventListener("focus", refreshHours);
 
+
+  /* ----- meus dados: nome/endereço salvos neste aparelho (localStorage) ----- */
+  var PROFILE_KEY = "casaDoLancheCliente";
+  function loadProfile(){
+    try {
+      var raw = window.localStorage.getItem(PROFILE_KEY);
+      var data = raw ? JSON.parse(raw) : null;
+      if(data && typeof data === "object") return { name: data.name || "", addr: data.addr || "" };
+    } catch(e) {}
+    return { name: "", addr: "" };
+  }
+  function storeProfile(name, addr){
+    try {
+      if(!name && !addr) window.localStorage.removeItem(PROFILE_KEY);
+      else window.localStorage.setItem(PROFILE_KEY, JSON.stringify({ name: name, addr: addr }));
+    } catch(e) {}
+  }
+  function applyProfile(){
+    var p = loadProfile();
+    if(p.name && !$("custName").value) $("custName").value = p.name;
+    if(p.addr && !$("custAddr").value) $("custAddr").value = p.addr;
+    $("profName").value = p.name;
+    $("profAddr").value = p.addr;
+    $("profileBtnLabel").textContent = p.name ? ("Olá, " + p.name.split(" ")[0]) : "Meus dados";
+  }
+  function openProfile(){
+    applyProfile();
+    $("profileMsg").classList.remove("on");
+    $("profilePanel").classList.add("on");
+    $("profileScrim").classList.add("on");
+    $("profilePanel").setAttribute("aria-hidden","false");
+    $("profName").focus();
+  }
+  function closeProfile(){
+    $("profilePanel").classList.remove("on");
+    $("profileScrim").classList.remove("on");
+    $("profilePanel").setAttribute("aria-hidden","true");
+  }
+  $("profileBtn").addEventListener("click", openProfile);
+  $("profileBtnNav").addEventListener("click", openProfile);
+  $("profileClose").addEventListener("click", closeProfile);
+  $("profileScrim").addEventListener("click", closeProfile);
+  document.addEventListener("keydown", function(e){ if(e.key==="Escape") closeProfile(); });
+  $("profileForm").addEventListener("submit", function(e){
+    e.preventDefault();
+    var name = $("profName").value.trim();
+    var addr = $("profAddr").value.trim();
+    storeProfile(name, addr);
+    if(name) $("custName").value = name;
+    if(addr) $("custAddr").value = addr;
+    $("profileBtnLabel").textContent = name ? ("Olá, " + name.split(" ")[0]) : "Meus dados";
+    var msg = $("profileMsg");
+    msg.textContent = (name || addr)
+      ? "Dados salvos neste aparelho. Na próxima visita o pedido já vem preenchido."
+      : "Nenhum dado para salvar. Preencha nome ou endereço.";
+    msg.classList.add("on");
+  });
+  $("profileErase").addEventListener("click", function(){
+    storeProfile("", "");
+    $("profName").value = ""; $("profAddr").value = "";
+    $("custName").value = ""; $("custAddr").value = "";
+    $("profileBtnLabel").textContent = "Meus dados";
+    var msg = $("profileMsg");
+    msg.textContent = "Dados apagados deste aparelho.";
+    msg.classList.add("on");
+  });
+  applyProfile();
+
   /* ----- checkout -> WhatsApp ----- */
   $("checkout").addEventListener("submit", function(e){
     e.preventDefault();
@@ -701,6 +835,7 @@
     $("fAddr").classList.toggle("invalid", addrBad);
     if(addrBad){ ok=false; if(!firstBad) firstBad = $("custAddr"); }
     if(!ok){ firstBad.focus(); firstBad.scrollIntoView({behavior:"smooth", block:"center"}); return; }
+    storeProfile(name, addr); // lembra nome/endereço para a próxima visita
 
     var lines = [];
     lines.push("Olá, Casa do Lanche! Quero fazer um pedido:");
