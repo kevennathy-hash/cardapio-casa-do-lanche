@@ -1,0 +1,347 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="robots" content="noindex,nofollow" />
+<title>Casa do Lanche — Admin do Cardápio</title>
+<style>
+  :root{--bg:#fff7ec;--surface:#fff;--ink:#2b1608;--muted:#7a5c48;--line:#f0ddc6;
+    --brand:#c81e1e;--yellow:#fec200;--green:#128c4a;--radius:16px}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+    font-family:system-ui,-apple-system,"Segoe UI",sans-serif;padding-bottom:40px}
+  header{background:var(--yellow);border-bottom:6px solid #141414;padding:20px 16px;text-align:center}
+  header h1{margin:0;font-size:1.5rem}
+  header p{margin:6px 0 0;font-weight:600;color:#3a2100}
+  .wrap{max-width:860px;margin:0 auto;padding:16px}
+  .card{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);
+    padding:16px;margin-bottom:14px;box-shadow:0 8px 24px rgba(90,40,0,.10)}
+  label{display:block;font-weight:700;font-size:.9rem;margin:10px 0 5px}
+  input[type=text],input[type=email],input[type=password],input[type=number],textarea,select{
+    width:100%;border:1.5px solid var(--line);border-radius:11px;padding:11px 12px;
+    min-height:46px;font:inherit;background:var(--bg);color:var(--ink)}
+  textarea{min-height:64px;resize:vertical}
+  .row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  @media(max-width:560px){.row{grid-template-columns:1fr}}
+  button{border:0;border-radius:12px;font-weight:800;padding:12px 18px;min-height:46px;cursor:pointer;font:inherit}
+  .primary{background:var(--brand);color:#fff;width:100%}
+  .green{background:var(--green);color:#fff}
+  .dark{background:#141414;color:#fff}
+  .ghost{background:var(--bg);border:1.5px solid var(--line);color:var(--ink)}
+  .danger{background:#fff;border:1.5px solid var(--brand);color:var(--brand)}
+  .toolbar{display:flex;flex-wrap:wrap;gap:10px;margin:14px 0}
+  .toolbar button{flex:1;min-width:150px}
+  .prod-head{display:flex;gap:14px;align-items:flex-start}
+  .prod-head img{width:92px;height:92px;object-fit:cover;border-radius:12px;background:#eee;flex:none}
+  .prod-head .grow{flex:1;min-width:0}
+  .check{display:flex;align-items:center;gap:9px;font-weight:700;margin-top:14px}
+  .check input{width:22px;height:22px}
+  .msg{padding:12px 14px;border-radius:12px;font-weight:700;margin:12px 0;display:none}
+  .msg.ok{display:block;background:#e2f6e9;color:#0b6e39}
+  .msg.err{display:block;background:#fde7e7;color:#a51212}
+  .hint{color:var(--muted);font-size:.9rem;line-height:1.45}
+  pre{background:#141414;color:#ffe9a8;border-radius:12px;padding:14px;overflow-x:auto;font-size:.82rem;line-height:1.5}
+  details summary{font-weight:800;cursor:pointer;padding:6px 0}
+  .hidden{display:none !important}
+  .actions{display:flex;gap:10px;margin-top:14px;flex-wrap:wrap}
+  .actions .green{flex:1}
+</style>
+</head>
+<body>
+<header>
+  <h1>🍔 Casa do Lanche — Admin</h1>
+  <p>Edite fotos, preços, unidades e sabores. Vale na hora pra todos os clientes.</p>
+</header>
+
+<div class="wrap">
+  <div class="msg" id="msg" role="status" aria-live="polite"></div>
+
+  <!-- LOGIN -->
+  <section class="card" id="loginCard">
+    <h2 style="margin-top:0">Entrar</h2>
+    <form id="loginForm">
+      <label for="email">E-mail</label>
+      <input type="email" id="email" autocomplete="username" required placeholder="seu@email.com" />
+      <label for="password">Senha</label>
+      <input type="password" id="password" autocomplete="current-password" required placeholder="Sua senha" />
+      <div style="height:14px"></div>
+      <button class="primary" type="submit" id="loginBtn">Entrar no Admin</button>
+    </form>
+    <p class="hint">Primeiro acesso? Veja as instruções no fim desta página (criar o usuário no
+      Firebase Authentication e publicar as regras do Firestore — uma única vez).</p>
+  </section>
+
+  <!-- ADMIN -->
+  <section id="adminArea" class="hidden">
+    <div class="toolbar">
+      <button class="dark" id="addBtn" type="button">➕ Novo produto</button>
+      <button class="ghost" id="seedBtn" type="button">Publicar cardápio inicial</button>
+      <button class="ghost" id="logoutBtn" type="button">Sair</button>
+    </div>
+    <p class="hint" id="statusLine">Carregando produtos…</p>
+    <div id="productList"></div>
+  </section>
+
+  <!-- INSTRUÇÕES / REGRAS -->
+  <section class="card">
+    <details>
+      <summary>⚙️ Primeiro acesso: o que fazer uma única vez</summary>
+      <ol class="hint" style="padding-left:20px">
+        <li>Abra o <b>Firebase Console</b> → projeto <b>gen-lang-client-0007053652</b>.</li>
+        <li><b>Authentication → Sign-in method</b>: ative <b>E-mail/senha</b>.</li>
+        <li><b>Authentication → Users → Add user</b>: crie seu e-mail e senha do Admin.</li>
+        <li><b>Authentication → Settings → Authorized domains</b>: adicione o domínio onde o
+            cardápio está publicado (ex.: <code>cardapio-casa-do-lanche.pages.dev</code>).</li>
+        <li><b>Firestore Database</b> → banco <code>ai-studio-44c20e01-5845-4ebe-9b23-879498db07e2</code>
+            → aba <b>Rules</b>: cole as regras abaixo e clique em <b>Publish</b>.</li>
+        <li>Volte aqui, entre com o e-mail/senha criados e clique em
+            <b>“Publicar cardápio inicial”</b> para semear os produtos atuais.</li>
+      </ol>
+      <p class="hint"><b>Regras de segurança do Firestore</b> (leitura pública só do cardápio;
+        escrita só para quem estiver logado):</p>
+      <pre>rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /cardapio_produtos/{produto} {
+      allow read: if true;
+      allow write: if request.auth != null;
+    }
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}</pre>
+      <p class="hint">⚠️ Se esse banco já tiver outras coleções em uso (app de delivery),
+        <b>não apague as regras existentes</b>: adicione apenas o bloco
+        <code>match /cardapio_produtos/{produto} { ... }</code> dentro das regras atuais.</p>
+    </details>
+  </section>
+</div>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
+import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged }
+  from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
+import { getFirestore, collection, doc, setDoc, deleteDoc, onSnapshot, getDocs }
+  from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+
+const firebaseConfig = {
+  apiKey: "AIzaSyDOVyVu9YqyAEolhgUUAP7AypGFvhDKOBQ",
+  authDomain: "gen-lang-client-0007053652.firebaseapp.com",
+  projectId: "gen-lang-client-0007053652",
+  storageBucket: "gen-lang-client-0007053652.firebasestorage.app",
+  messagingSenderId: "630032462516",
+  appId: "1:630032462516:web:5cbeff9c7f512468e6dde1"
+};
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app, "ai-studio-44c20e01-5845-4ebe-9b23-879498db07e2");
+const col = collection(db, "cardapio_produtos");
+
+const $ = id => document.getElementById(id);
+const msg = $("msg");
+function showMsg(text, ok=true){
+  msg.textContent = text;
+  msg.className = "msg " + (ok ? "ok" : "err");
+  msg.scrollIntoView({behavior:"smooth", block:"center"});
+}
+const esc = s => String(s ?? "").replace(/[&<>"']/g,
+  c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+const SEED = [
+  {id:"cachorro-quente", cat:"lanches", name:"Cachorro-quente", desc:"O clássico da lanchonete.", price:1300, flavors:[], order:1},
+  {id:"hamburguer", cat:"lanches", name:"Hambúrguer", desc:"Lanche caprichado da casa.", price:1900, flavors:[], order:2},
+  {id:"macarronada", cat:"lanches", name:"Macarronada", desc:"Prato generoso, bem servido.", price:2500, flavors:[], order:3},
+  {id:"batata-pequena", cat:"porcoes", name:"Porção de batata frita pequena", desc:"Tamanho pequeno.", price:800, flavors:[], order:4},
+  {id:"batata-grande", cat:"porcoes", name:"Porção de batata frita grande", desc:"Tamanho grande, para compartilhar.", price:1000, flavors:[], order:5},
+  {id:"refri-lata", cat:"bebidas", name:"Refrigerante latinha", desc:"Latinha gelada.", price:600,
+   flavors:["Coca-Cola","Guaraná","Laranja","Limão"], order:6},
+  {id:"refri-retornavel", cat:"bebidas", name:"Refrigerante retornável", desc:"Garrafa retornável.", price:800,
+   flavors:["Coca-Cola","Guaraná","Laranja"], order:7},
+  {id:"suco-natural", cat:"bebidas", name:"Sucos naturais", desc:"Suco natural fresquinho.", price:600,
+   flavors:["Acerola","Maracujá","Goiaba"], order:8}
+];
+
+let products = [];
+let unsub = null;
+
+onAuthStateChanged(auth, user => {
+  $("loginCard").classList.toggle("hidden", !!user);
+  $("adminArea").classList.toggle("hidden", !user);
+  if (user && !unsub) {
+    unsub = onSnapshot(col, snap => {
+      products = snap.docs.map(d => ({id:d.id, ...d.data()}))
+        .sort((a,b)=>(a.order??999)-(b.order??999));
+      renderList();
+    }, err => showMsg("Erro ao ler produtos: " + err.code +
+      ". Confira as regras do Firestore (instruções no fim da página).", false));
+  }
+  if (!user && unsub) { unsub(); unsub = null; }
+});
+
+$("loginForm").addEventListener("submit", async e => {
+  e.preventDefault();
+  $("loginBtn").disabled = true;
+  try {
+    await signInWithEmailAndPassword(auth, $("email").value.trim(), $("password").value);
+    showMsg("Login feito! ✅");
+  } catch (err) {
+    showMsg("Não foi possível entrar (" + err.code + "). Confira e-mail/senha e se o usuário " +
+      "foi criado no Firebase Authentication.", false);
+  } finally { $("loginBtn").disabled = false; }
+});
+$("logoutBtn").addEventListener("click", () => signOut(auth));
+
+$("seedBtn").addEventListener("click", async () => {
+  try {
+    const snap = await getDocs(col);
+    if (!snap.empty) {
+      showMsg("O cardápio já está publicado (" + snap.size + " produtos). " +
+        "Edite os produtos abaixo — o botão inicial só semeia com a lista vazia.", false);
+      return;
+    }
+    for (const p of SEED) {
+      await setDoc(doc(db, "cardapio_produtos", p.id),
+        {...p, img:"", stock:null, active:true});
+    }
+    showMsg("Cardápio inicial publicado! ✅ Agora é só ajustar fotos, unidades e sabores.");
+  } catch (err) {
+    showMsg("Erro ao publicar (" + err.code + "). Confira login e regras do Firestore.", false);
+  }
+});
+
+$("addBtn").addEventListener("click", async () => {
+  const id = "produto-" + Date.now().toString(36);
+  try {
+    await setDoc(doc(db, "cardapio_produtos", id), {
+      cat:"lanches", name:"Novo produto", desc:"", price:1000, img:"",
+      stock:null, active:true, flavors:[], order:products.length + 1
+    });
+    showMsg("Produto criado no fim da lista. Edite e salve. ✅");
+  } catch (err) { showMsg("Erro ao criar produto: " + err.code, false); }
+});
+
+function compressImage(file){
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      const max = 800;
+      const scale = Math.min(1, max / Math.max(img.width, img.height));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.round(img.width * scale);
+      canvas.height = Math.round(img.height * scale);
+      canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+      let quality = 0.82, data = canvas.toDataURL("image/jpeg", quality);
+      while (data.length > 700000 && quality > 0.4) {
+        quality -= 0.12;
+        data = canvas.toDataURL("image/jpeg", quality);
+      }
+      resolve(data);
+    };
+    img.onerror = reject;
+    img.src = url;
+  });
+}
+
+function renderList(){
+  $("statusLine").textContent = products.length
+    ? products.length + " produto(s) no cardápio. Alterações salvas valem na hora para os clientes."
+    : "Nenhum produto publicado ainda. Clique em “Publicar cardápio inicial”.";
+  $("productList").innerHTML = products.map(p => `
+  <article class="card" data-id="${esc(p.id)}">
+    <div class="prod-head">
+      <img src="${p.img ? esc(p.img) : ""}" alt="" onerror="this.style.visibility='hidden'"
+           onload="this.style.visibility='visible'" />
+      <div class="grow">
+        <label>Nome</label>
+        <input type="text" data-f="name" value="${esc(p.name)}" />
+        <label>Descrição</label>
+        <input type="text" data-f="desc" value="${esc(p.desc || "")}" />
+      </div>
+    </div>
+    <div class="row">
+      <div>
+        <label>Preço (R$)</label>
+        <input type="number" data-f="price" step="0.50" min="0"
+               value="${((p.price ?? 0)/100).toFixed(2)}" />
+      </div>
+      <div>
+        <label>Unidades em estoque (vazio = sem controle)</label>
+        <input type="number" data-f="stock" step="1" min="0"
+               value="${p.stock == null ? "" : p.stock}" placeholder="Ex.: 20" />
+      </div>
+    </div>
+    <div class="row">
+      <div>
+        <label>Categoria</label>
+        <select data-f="cat">
+          <option value="lanches" ${p.cat==="lanches"?"selected":""}>Lanches</option>
+          <option value="porcoes" ${p.cat==="porcoes"?"selected":""}>Porções</option>
+          <option value="bebidas" ${p.cat==="bebidas"?"selected":""}>Bebidas</option>
+        </select>
+      </div>
+      <div>
+        <label>Foto do produto</label>
+        <input type="file" data-f="photo" accept="image/*" />
+        <p class="hint">Sem foto nova, mantém a atual (ou a foto padrão do cardápio).</p>
+      </div>
+    </div>
+    <label>Sabores / tipos (um por linha — deixe vazio se não tiver)</label>
+    <textarea data-f="flavors" placeholder="Ex.:&#10;Coca-Cola&#10;Guaraná&#10;Laranja">${esc((p.flavors||[]).join("\n"))}</textarea>
+    <label class="check">
+      <input type="checkbox" data-f="active" ${p.active===false?"":"checked"} />
+      Produto ativo (desmarque para aparecer como esgotado)
+    </label>
+    <div class="actions">
+      <button class="green" type="button" data-save>💾 Salvar</button>
+      <button class="danger" type="button" data-delete>Excluir</button>
+    </div>
+  </article>`).join("");
+
+  document.querySelectorAll("[data-save]").forEach(btn =>
+    btn.addEventListener("click", () => saveProduct(btn.closest("[data-id]"))));
+  document.querySelectorAll("[data-delete]").forEach(btn =>
+    btn.addEventListener("click", () => deleteProduct(btn.closest("[data-id]"))));
+}
+
+async function saveProduct(card){
+  const id = card.dataset.id;
+  const get = f => card.querySelector(`[data-f="${f}"]`);
+  const current = products.find(p => p.id === id) || {};
+  let img = current.img || "";
+  const file = get("photo").files[0];
+  try {
+    if (file) img = await compressImage(file);
+    const stockRaw = get("stock").value.trim();
+    await setDoc(doc(db, "cardapio_produtos", id), {
+      cat: get("cat").value,
+      name: get("name").value.trim() || "Produto",
+      desc: get("desc").value.trim(),
+      price: Math.round(parseFloat(get("price").value.replace(",", ".")) * 100) || 0,
+      img,
+      stock: stockRaw === "" ? null : Math.max(0, parseInt(stockRaw, 10) || 0),
+      active: get("active").checked,
+      flavors: get("flavors").value.split("\n").map(s => s.trim()).filter(Boolean),
+      order: current.order ?? 999
+    });
+    showMsg("“" + get("name").value.trim() + "” salvo! Já vale para os clientes. ✅");
+  } catch (err) {
+    showMsg("Erro ao salvar: " + err.code, false);
+  }
+}
+
+async function deleteProduct(card){
+  const id = card.dataset.id;
+  const name = card.querySelector('[data-f="name"]').value;
+  if (!confirm("Excluir “" + name + "” do cardápio?")) return;
+  try {
+    await deleteDoc(doc(db, "cardapio_produtos", id));
+    showMsg("Produto excluído.");
+  } catch (err) { showMsg("Erro ao excluir: " + err.code, false); }
+}
+</script>
+</body>
+</html>
