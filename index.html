@@ -125,24 +125,17 @@
   .hidden{display:none !important}
 
   /* ---------- Bag ---------- */
-  .scrim{position:fixed;inset:0;background:rgba(15,6,0,.55);z-index:50;opacity:0;pointer-events:none;transition:opacity .25s}
-  .scrim.on{opacity:1;pointer-events:auto}
   .bag{background:var(--surface);border:1px solid var(--line);box-shadow:var(--shadow);
     position:fixed;left:0;right:0;bottom:0;z-index:60;border-radius:24px 24px 0 0;
     max-height:92dvh;display:flex;flex-direction:column;transform:translateY(105%);transition:transform .3s ease;
     padding-bottom:max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px))}
   .bag.on{transform:translateY(0)}
   @media(min-width:1020px){
-    .scrim{display:none}
     .bag{position:sticky;top:84px;left:auto;right:auto;bottom:auto;transform:none;border-radius:22px;
       max-height:calc(100dvh - 104px);margin-top:22px;padding-bottom:0}
-    .bag .close{display:none !important}
-    .bagbar{display:none !important}
   }
   .bag-head{display:flex;align-items:center;justify-content:space-between;padding:18px 20px 6px}
   .bag-head h2{font-family:"Bricolage Grotesque",sans-serif;font-size:1.5rem;margin:0}
-  .bag .close{width:42px;height:42px;border-radius:50%;border:1px solid var(--line);background:var(--surface-2);
-    font-size:1.2rem;color:var(--ink);display:grid;place-items:center}
   .bag-scroll{overflow-y:auto;padding:8px 20px 20px}
   .bag-empty{text-align:center;color:var(--muted);padding:26px 10px 14px}
   .bag-empty svg{width:52px;height:52px;color:var(--accent);margin:0 auto 10px}
@@ -191,17 +184,6 @@
   .finish:active{background:var(--green-dark)}
   .finish-note{text-align:center;color:var(--muted);font-size:.86rem;margin:9px 0 0;line-height:1.4}
 
-  /* ---------- Sticky bag bar (mobile) ---------- */
-  .bagbar{position:fixed;left:14px;right:14px;z-index:40;
-    bottom:calc(max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)) + 14px);
-    background:var(--brand);color:#fff;border:0;border-radius:18px;padding:15px 18px;min-height:60px;
-    display:flex;align-items:center;gap:12px;font-weight:800;font-size:1rem;box-shadow:0 12px 28px rgba(160,20,20,.4);
-    transform:translateY(140%);transition:transform .3s ease}
-  .bagbar.on{transform:translateY(0)}
-  .bagbar .count{background:#fff;color:var(--brand);border-radius:999px;min-width:28px;height:28px;
-    display:grid;place-items:center;padding:0 7px;font-size:.92rem}
-  .bagbar .label{flex:1;text-align:left}
-  .bagbar .amt{font-family:"Bricolage Grotesque",sans-serif;font-size:1.12rem}
 
   footer{border-top:1px solid var(--line);padding:26px 0 34px;color:var(--muted);font-size:.94rem;line-height:1.55}
   footer b{color:var(--ink)}
@@ -216,15 +198,6 @@
   .item.is-soldout .thumb img{filter:grayscale(.8);opacity:.75}
 
   /* ---------- Meus dados (perfil do cliente) ---------- */
-  .profile-btn{display:inline-flex;align-items:center;gap:8px;background:#141414;color:#fff;border:0;
-    border-radius:999px;padding:10px 18px;min-height:44px;font-weight:800;font-size:.95rem;margin-top:14px}
-  .profile-btn svg{width:19px;height:19px;flex:none}
-  .profile-btn:active{transform:scale(.97)}
-  .catnav button{flex:none;color:var(--ink);font-weight:800;font-size:.95rem;background:var(--chip);
-    border:1px solid var(--line);border-radius:999px;padding:10px 18px;min-height:42px;display:inline-flex;align-items:center;gap:7px}
-  .catnav button svg{width:17px;height:17px}
-  .profile-scrim{position:fixed;inset:0;background:rgba(15,6,0,.55);z-index:70;opacity:0;pointer-events:none;transition:opacity .25s}
-  .profile-scrim.on{opacity:1;pointer-events:auto}
   .profile{background:var(--surface);border:1px solid var(--line);box-shadow:var(--shadow);color:var(--ink);
     position:fixed;left:0;right:0;bottom:0;z-index:80;border-radius:24px 24px 0 0;max-height:92dvh;overflow-y:auto;
     transform:translateY(105%);transition:transform .3s ease;
@@ -237,8 +210,6 @@
   }
   .profile-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
   .profile-head h2{font-family:"Bricolage Grotesque",sans-serif;font-size:1.5rem;margin:0}
-  .profile .close{width:42px;height:42px;border-radius:50%;border:1px solid var(--line);background:var(--surface-2);
-    font-size:1.2rem;color:var(--ink);display:grid;place-items:center;flex:none}
   .profile .hint2{color:var(--muted);font-size:.93rem;line-height:1.45;margin:8px 0 16px}
   .profile form{display:grid;gap:15px}
   .profile .save{width:100%;border:0;border-radius:16px;background:var(--brand);color:#fff;font-weight:800;
@@ -258,7 +229,6 @@
     font-size:1rem;min-height:44px;outline:none}
   .searchbar .clear{flex:none;border:0;background:var(--surface-2);color:var(--ink);border-radius:11px;
     font-weight:800;padding:10px 14px;min-height:44px}
-  .catnav button.fav-toggle.on{background:var(--brand);color:#fff;border-color:var(--brand)}
   .item{position:relative}
   .fav-btn{position:absolute;top:8px;right:8px;z-index:2;width:42px;height:42px;border-radius:50%;
     border:1px solid var(--line);background:var(--surface);color:var(--muted);font-size:1.25rem;
@@ -293,12 +263,61 @@
   @media(prefers-color-scheme:dark){.order-error{background:#3d1414;color:#ffb4a8;border-color:#6b2424}}
   .whats-alt{width:100%;margin-top:10px;border:1.5px solid var(--line);background:var(--surface-2);
     color:var(--ink);border-radius:999px;padding:12px 18px;min-height:48px;font-weight:800;cursor:pointer;font:inherit}
+  /* ---------- Navegação por abas (menu inferior fixo) ---------- */
+  body{padding-bottom:calc(max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)) + 96px)}
+  .hero .content{padding:14px 0 16px}
+  .hero img.logo{width:min(250px,64vw)}
+  .status{margin-top:10px}
+  .hero .sub{margin-top:10px;font-size:1rem}
+  .hero .org{margin-top:4px}
+  .install-btn{margin:12px 4px 0}
+  .tabbar{position:fixed;left:0;right:0;bottom:0;z-index:90;display:flex;justify-content:center;
+    background:var(--surface);border-top:1px solid var(--line);box-shadow:0 -8px 24px rgba(90,40,0,.14);
+    padding:6px 6px calc(max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)) + 6px)}
+  .tab-btn{position:relative;flex:1 1 0;max-width:160px;border:0;background:transparent;color:var(--muted);
+    border-radius:14px;padding:7px 2px 6px;min-height:58px;display:flex;flex-direction:column;
+    align-items:center;justify-content:center;gap:2px;font-weight:800;font-size:.72rem;line-height:1.1}
+  .tab-btn .ico{font-size:1.35rem;line-height:1}
+  .tab-btn.on{background:var(--chip);color:var(--brand)}
+  .tab-btn:active{transform:scale(.97)}
+  .tab-badge{position:absolute;top:3px;right:calc(50% - 27px);background:var(--brand);color:#fff;
+    border-radius:999px;min-width:21px;height:21px;padding:0 5px;display:grid;place-items:center;
+    font-size:.75rem;font-weight:800}
+  .tab-dot{position:absolute;top:6px;right:calc(50% - 23px);width:11px;height:11px;border-radius:50%;
+    background:var(--brand);border:2px solid var(--surface)}
+  @keyframes badgePop{0%{transform:scale(1)}40%{transform:scale(1.35)}100%{transform:scale(1)}}
+  .tab-badge.pop{animation:badgePop .35s ease}
+  /* cada função na sua aba, nada empilhado */
+  body:not([data-tab="inicio"]) .tab-home-only{display:none !important}
+  body:not([data-tab="inicio"]) .searchbar{display:none !important}
+  body[data-tab="sacola"] #menu,body[data-tab="pedido"] #menu,body[data-tab="dados"] #menu{display:none !important}
+  body[data-tab="pedido"] .layout,body[data-tab="dados"] .layout{display:none !important}
+  body[data-tab="dados"] #contentWrap{display:none !important}
+  .layout{grid-template-columns:1fr}
+  #bag{display:none;position:static;transform:none;max-height:none;width:100%;max-width:680px;
+    margin:14px auto 10px;border-radius:22px;padding-bottom:0}
+  body[data-tab="sacola"] #bag{display:flex}
+  .bag-scroll{overflow:visible}
+  #profilePanel{display:none;position:static;transform:none;opacity:1;pointer-events:auto;
+    max-height:none;overflow:visible;width:min(680px,calc(100% - 32px));margin:22px auto;
+    border-radius:22px;padding:20px}
+  body[data-tab="dados"] #profilePanel{display:block}
+  #myOrder{display:none}
+  body[data-tab="pedido"] #myOrder.has-order{display:block}
+  .myorder-empty{display:none;background:var(--surface);border:1px solid var(--line);
+    border-radius:22px;padding:34px 22px;margin:22px 0;text-align:center;box-shadow:var(--shadow)}
+  body[data-tab="pedido"] .myorder-empty:not(.hidden){display:block}
+  .myorder-empty .big{font-size:2.6rem;line-height:1}
+  .myorder-empty h2{font-family:"Bricolage Grotesque",sans-serif;margin:10px 0 6px;font-size:1.4rem}
+  .myorder-empty p{color:var(--muted);margin:0 auto 16px;max-width:30em;line-height:1.5}
+  .myorder-empty button{border:0;border-radius:999px;background:var(--brand);color:#fff;
+    font-weight:800;font-size:.98rem;padding:13px 24px;min-height:50px}
   @media(prefers-reduced-motion:reduce){*{transition:none !important;scroll-behavior:auto}}
 </style>
 </head>
-<body>
+<body data-tab="inicio">
 
-<header class="hero">
+<header class="hero tab-home-only">
   <div class="content">
     <div class="wrap">
       <h1 class="sr-only" id="storeTitle">Casa do Lanche — Pirapemas-MA</h1>
@@ -306,15 +325,12 @@
       <div><span class="status" id="statusPill"><span class="dot"></span><span id="statusText">Quinta a domingo · 18h às 22h</span></span></div>
       <p class="sub" id="heroSub">Monte sua sacola, envie o pedido e acompanhe o status aqui, sem cadastro.</p>
       <p class="org">Organização: Fátima e Erivan · Pirapemas-MA</p>
-      <div><button type="button" class="profile-btn" id="profileBtn" aria-haspopup="dialog">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6.5 8-6.5s8 2.5 8 6.5"/></svg>
-        <span id="profileBtnLabel">Meus dados</span>
-      </button><button type="button" class="install-btn hidden" id="installBtn">📲 Instalar app</button><a class="install-btn" style="text-decoration:none" id="apkBtn" href="/CasaDoLanche.apk" download="CasaDoLanche.apk">📱 Baixar app (Android)</a></div>
+      <div><button type="button" class="install-btn hidden" id="installBtn">📲 Instalar app</button><a class="install-btn" style="text-decoration:none" id="apkBtn" href="/CasaDoLanche.apk" download="CasaDoLanche.apk">📱 Baixar app (Android)</a></div>
     </div>
   </div>
 </header>
 
-<div class="wrap">
+<div class="wrap tab-home-only">
   <div class="closed-banner hidden" id="closedBanner" role="status" aria-live="polite">
     <span class="ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span>
     <div>
@@ -338,47 +354,45 @@
   </div>
 </div>
 
-<nav class="catnav" aria-label="Categorias do cardápio">
+<nav class="catnav tab-home-only" aria-label="Categorias do cardápio">
   <div class="wrap"><div class="row">
     <a href="#mais-vendidos" id="bestNav" class="hidden">🔥 Mais vendidos</a>
     <a href="#lanches">Lanches</a>
     <a href="#porcoes">Porções</a>
     <a href="#bebidas">Bebidas</a>
-    <button type="button" id="profileBtnNav" aria-haspopup="dialog">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6.5 8-6.5s8 2.5 8 6.5"/></svg>
-      Meus dados
-    </button>
-    <button type="button" id="myOrderNav" class="hidden">🧾 Meu pedido</button>
-    <button type="button" id="favToggle" class="fav-toggle" aria-pressed="false">♥ Favoritos</button>
   </div></div>
 </nav>
 
-<div class="wrap">
-  <div class="searchbar" role="search">
+<div class="wrap" id="contentWrap">
+  <div class="searchbar" id="searchBar" role="search">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
     <input type="search" id="searchInput" placeholder="Buscar produto… ex.: hambúrguer, suco" aria-label="Buscar produtos" autocomplete="off" />
     <button type="button" class="clear hidden" id="searchClear">Limpar</button>
   </div>
-  <section class="myorder hidden" id="myOrder" aria-live="polite">
+  <section class="myorder" id="myOrder" aria-live="polite">
     <h2>🧾 Meu pedido <span class="num" id="myOrderNum"></span></h2>
     <div id="myOrderStatus"></div>
     <div class="steps" id="myOrderSteps"></div>
     <div class="items2" id="myOrderItems"></div>
     <div class="acts">
       <a id="myOrderWhats" href="https://wa.me/5598984492232" target="_blank" rel="noopener">💬 Falar no WhatsApp</a>
-      <button type="button" id="myOrderClose">Fechar</button>
+      <button type="button" id="myOrderClose">🏠 Voltar ao início</button>
     </div>
+  </section>
+  <section class="myorder-empty" id="myOrderEmpty" aria-live="polite">
+    <div class="big" aria-hidden="true">🧾</div>
+    <h2>Nenhum pedido ainda</h2>
+    <p>Quando você enviar um pedido, o status dele aparece aqui em tempo real.</p>
+    <button type="button" data-goto="inicio">🏠 Ver o cardápio</button>
   </section>
   <div class="layout">
     <main id="menu" aria-label="Cardápio">
       <p class="illustrative-note">Imagens meramente ilustrativas.</p>
     </main>
 
-    <div class="scrim" id="scrim"></div>
-    <aside class="bag" id="bag" aria-label="Sacola e finalização do pedido" aria-hidden="true">
+    <aside class="bag" id="bag" aria-label="Sacola e finalização do pedido">
       <div class="bag-head">
         <h2>Sua sacola</h2>
-        <button class="close" id="bagClose" aria-label="Fechar sacola">✕</button>
       </div>
       <div class="bag-scroll">
         <div class="bag-closed hidden" id="bagClosed" role="status"></div>
@@ -455,7 +469,7 @@
   </div>
 </div>
 
-<footer>
+<footer class="tab-home-only">
   <div class="wrap">
     <b id="footerStore">Casa do Lanche</b> · Rua Wilson Ribeiro, 181, Pirapemas-MA<br>
     <span id="footerHours">Quinta a domingo, das 18h às 22h</span> · Organização: Fátima e Erivan<br>
@@ -466,11 +480,9 @@
 </footer>
 
 
-<div class="profile-scrim" id="profileScrim"></div>
-<section class="profile" id="profilePanel" role="dialog" aria-modal="true" aria-labelledby="profileTitle" aria-hidden="true">
+<section class="profile" id="profilePanel" aria-labelledby="profileTitle">
   <div class="profile-head">
     <h2 id="profileTitle">Meus dados</h2>
-    <button type="button" class="close" id="profileClose" aria-label="Fechar meus dados">✕</button>
   </div>
   <p class="hint2">Salve seu nome e endereço para o pedido já vir preenchido na próxima visita. Fica guardado só neste aparelho.</p>
   <form id="profileForm" novalidate>
@@ -488,11 +500,13 @@
   </form>
 </section>
 
-<button class="bagbar" id="bagBar" aria-label="Ver sacola">
-  <span class="count" id="barCount">0</span>
-  <span class="label">Ver sacola</span>
-  <span class="amt" id="barTotal">R$ 0,00</span>
-</button>
+<nav class="tabbar" aria-label="Menu principal">
+  <button type="button" class="tab-btn on" data-tab="inicio" aria-current="page"><span class="ico" aria-hidden="true">🏠</span>Início</button>
+  <button type="button" class="tab-btn" data-tab="favoritos"><span class="ico" aria-hidden="true">❤️</span>Favoritos</button>
+  <button type="button" class="tab-btn" data-tab="sacola" id="tabBagBtn" aria-label="Sacola"><span class="ico" aria-hidden="true">🛒</span>Sacola<span class="tab-badge hidden" id="tabBagBadge">0</span></button>
+  <button type="button" class="tab-btn" data-tab="pedido" id="tabOrderBtn"><span class="ico" aria-hidden="true">🧾</span>Meu pedido<span class="tab-dot hidden" id="tabOrderDot"></span></button>
+  <button type="button" class="tab-btn" data-tab="dados"><span class="ico" aria-hidden="true">👤</span>Meus dados</button>
+</nav>
 
 <script>
 (function(){
@@ -557,6 +571,40 @@
     });
   }
   function $(id){ return document.getElementById(id); }
+
+  /* ----- navegação por abas (menu inferior, sem recarregar a página) ----- */
+  var currentTab = "inicio";
+  var lastBagCount = 0;
+  function showTab(name){
+    currentTab = name;
+    document.body.setAttribute("data-tab", name);
+    document.querySelectorAll(".tab-btn").forEach(function(b){
+      var on = b.getAttribute("data-tab") === name;
+      b.classList.toggle("on", on);
+      if(on) b.setAttribute("aria-current", "page");
+      else b.removeAttribute("aria-current");
+    });
+    if(name === "inicio" || name === "favoritos"){
+      favOnly = (name === "favoritos");
+      buildMenu(); render();
+    } else if(name === "sacola"){
+      refreshHours(); render();
+    } else if(name === "pedido"){
+      var last = loadLastOrder();
+      if(last && window.__casaDoLancheWatchOrder) window.__casaDoLancheWatchOrder(last.id);
+    } else if(name === "dados"){
+      applyProfile();
+      $("profileMsg").classList.remove("on");
+    }
+    window.scrollTo(0, 0);
+  }
+  document.querySelectorAll(".tab-btn").forEach(function(b){
+    b.addEventListener("click", function(){ showTab(b.getAttribute("data-tab")); });
+  });
+  document.addEventListener("click", function(e){
+    var g = e.target.closest("[data-goto]");
+    if(g) showTab(g.getAttribute("data-goto"));
+  });
 
   /* ----- horário de funcionamento (editável no Admin; padrão qui-dom 18h-22h, America/Sao_Paulo) ----- */
   var DAY_NAMES = ["domingo","segunda-feira","terça-feira","quarta-feira","quinta-feira","sexta-feira","sábado"];
@@ -736,19 +784,19 @@
     $("bestNav").classList.toggle("hidden", !best.length || filtering);
     if(filtering){
       var found = PRODUCTS.filter(function(p){
-        return matchesSearch(p) && (!favOnly || favorites[p.id]);
+        return favOnly ? !!favorites[p.id] : matchesSearch(p);
       });
       if(found.length){
         addSection("resultados",
-          favOnly && !searchQuery ? "♥ Meus favoritos" : "Resultados da busca",
+          favOnly ? "♥ Meus favoritos" : "Resultados da busca",
           found.length + (found.length===1 ? " produto encontrado." : " produtos encontrados."),
           found);
       } else {
         var sec = document.createElement("section");
         sec.className = "cat"; sec.id = "resultados";
         sec.innerHTML = "<div class='empty-results'><b>" +
-          (favOnly && !searchQuery ? "Nenhum favorito ainda" : "Nada encontrado") + "</b>" +
-          (favOnly && !searchQuery
+          (favOnly ? "Nenhum favorito ainda" : "Nada encontrado") + "</b>" +
+          (favOnly
             ? "Toque no coração ♡ de um produto para guardar ele aqui."
             : "Nenhum produto combina com \u201c"+esc(searchQuery)+"\u201d. Tente outro nome ou limpe a busca.") +
           "</div>";
@@ -900,10 +948,16 @@
     $("fAddr").classList.toggle("hidden", !delivery());
     if(!delivery()) $("fAddr").classList.remove("invalid");
 
-    // sticky bar
-    $("barCount").textContent = n;
-    $("barTotal").textContent = money(sub);
-    $("bagBar").classList.toggle("on", n>0 && !$("bag").classList.contains("on"));
+    // selo com a quantidade na aba Sacola
+    var badge = $("tabBagBadge");
+    badge.textContent = n;
+    badge.classList.toggle("hidden", n===0);
+    if(n > lastBagCount){
+      badge.classList.remove("pop"); void badge.offsetWidth; badge.classList.add("pop");
+    }
+    lastBagCount = n;
+    $("tabBagBtn").setAttribute("aria-label",
+      n ? ("Sacola, " + n + (n===1 ? " item" : " itens")) : "Sacola");
   }
 
   document.addEventListener("click", function(e){
@@ -951,34 +1005,13 @@
     this.classList.add("hidden");
     buildMenu(); render(); $("searchInput").focus();
   });
-  $("favToggle").addEventListener("click", function(){
-    favOnly = !favOnly;
-    this.classList.toggle("on", favOnly);
-    this.setAttribute("aria-pressed", favOnly ? "true" : "false");
-    buildMenu(); render();
-    if(favOnly) $("menu").scrollIntoView({behavior:"smooth"});
-  });
 
-  /* ----- bag drawer (mobile) ----- */
-  var bag = $("bag"), scrim = $("scrim");
-  function openBag(){
-    refreshHours();
-    bag.classList.add("on"); scrim.classList.add("on");
-    bag.setAttribute("aria-hidden","false"); render();
-  }
-  function closeBag(){
-    bag.classList.remove("on"); scrim.classList.remove("on");
-    if(window.innerWidth < 1020) bag.setAttribute("aria-hidden","true");
-    render();
-  }
-  $("bagBar").addEventListener("click", openBag);
-  $("bagClose").addEventListener("click", closeBag);
-  scrim.addEventListener("click", closeBag);
-  document.addEventListener("keydown", function(e){ if(e.key==="Escape") closeBag(); });
-  function syncAria(){
-    bag.setAttribute("aria-hidden", (window.innerWidth>=1020 || bag.classList.contains("on")) ? "false" : "true");
-  }
-  window.addEventListener("resize", syncAria); syncAria();
+  /* ----- sacola e meus dados são abas do menu inferior ----- */
+  function openBag(){ showTab("sacola"); }
+  function closeBag(){ showTab("inicio"); }
+  document.addEventListener("keydown", function(e){
+    if(e.key === "Escape" && (currentTab === "sacola" || currentTab === "dados")) showTab("inicio");
+  });
 
   /* ----- open / closed: reavalia sozinho com a página aberta ----- */
   refreshHours();
@@ -1011,26 +1044,9 @@
     if(p.addr && !$("custAddr").value) $("custAddr").value = p.addr;
     $("profName").value = p.name;
     $("profAddr").value = p.addr;
-    $("profileBtnLabel").textContent = p.name ? ("Olá, " + p.name.split(" ")[0]) : "Meus dados";
   }
-  function openProfile(){
-    applyProfile();
-    $("profileMsg").classList.remove("on");
-    $("profilePanel").classList.add("on");
-    $("profileScrim").classList.add("on");
-    $("profilePanel").setAttribute("aria-hidden","false");
-    $("profName").focus();
-  }
-  function closeProfile(){
-    $("profilePanel").classList.remove("on");
-    $("profileScrim").classList.remove("on");
-    $("profilePanel").setAttribute("aria-hidden","true");
-  }
-  $("profileBtn").addEventListener("click", openProfile);
-  $("profileBtnNav").addEventListener("click", openProfile);
-  $("profileClose").addEventListener("click", closeProfile);
-  $("profileScrim").addEventListener("click", closeProfile);
-  document.addEventListener("keydown", function(e){ if(e.key==="Escape") closeProfile(); });
+  function openProfile(){ showTab("dados"); }
+  function closeProfile(){ showTab("inicio"); }
   $("profileForm").addEventListener("submit", function(e){
     e.preventDefault();
     var name = $("profName").value.trim();
@@ -1038,7 +1054,6 @@
     storeProfile(name, addr);
     if(name) $("custName").value = name;
     if(addr) $("custAddr").value = addr;
-    $("profileBtnLabel").textContent = name ? ("Olá, " + name.split(" ")[0]) : "Meus dados";
     var msg = $("profileMsg");
     msg.textContent = (name || addr)
       ? "Dados salvos neste aparelho. Na próxima visita o pedido já vem preenchido."
@@ -1049,7 +1064,6 @@
     storeProfile("", "");
     $("profName").value = ""; $("profAddr").value = "";
     $("custName").value = ""; $("custAddr").value = "";
-    $("profileBtnLabel").textContent = "Meus dados";
     var msg = $("profileMsg");
     msg.textContent = "Dados apagados deste aparelho.";
     msg.classList.add("on");
@@ -1084,7 +1098,10 @@
   function renderMyOrder(o){
     if(!o) return;
     $("myOrder").classList.remove("hidden");
-    $("myOrderNav").classList.remove("hidden");
+    $("myOrder").classList.add("has-order");
+    $("myOrderEmpty").classList.add("hidden");
+    $("tabOrderDot").classList.toggle("hidden",
+      o.status === "entregue" || o.status === "recusado");
     $("myOrderNum").textContent = o.numero ? ("#" + o.numero) : "";
     var info = statusInfo(o);
     $("myOrderStatus").innerHTML = "<b>" + esc(info.title) + "</b><br>" +
@@ -1118,16 +1135,8 @@
   function loadLastOrder(){
     try { return JSON.parse(window.localStorage.getItem(ORDER_KEY) || "null"); } catch(e) { return null; }
   }
-  if(loadLastOrder()) $("myOrderNav").classList.remove("hidden");
-  $("myOrderNav").addEventListener("click", function(){
-    var last = loadLastOrder();
-    if(last && window.__casaDoLancheWatchOrder) window.__casaDoLancheWatchOrder(last.id);
-    $("myOrder").classList.remove("hidden");
-    $("myOrder").scrollIntoView({behavior:"smooth"});
-  });
-  $("myOrderClose").addEventListener("click", function(){
-    $("myOrder").classList.add("hidden");
-  });
+  if(loadLastOrder()) $("tabOrderDot").classList.remove("hidden");
+  $("myOrderClose").addEventListener("click", function(){ showTab("inicio"); });
 
   /* ----- checkout -> sistema de pedidos (WhatsApp como alternativa) ----- */
   function buildOrderData(){
@@ -1238,11 +1247,10 @@
       sendingOrder = false;
       saveLastOrder(res.id, res.numero);
       cart = {};
-      closeBag();
       render();
       renderMyOrder(Object.assign({}, order, {numero:res.numero}));
       if(window.__casaDoLancheWatchOrder) window.__casaDoLancheWatchOrder(res.id);
-      $("myOrder").scrollIntoView({behavior:"smooth"});
+      showTab("pedido");
     }).catch(function(err){
       sendingOrder = false;
       render();

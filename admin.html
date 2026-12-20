@@ -10,7 +10,7 @@
     --brand:#c81e1e;--yellow:#fec200;--green:#128c4a;--radius:16px}
   *{box-sizing:border-box}
   body{margin:0;background:var(--bg);color:var(--ink);
-    font-family:system-ui,-apple-system,"Segoe UI",sans-serif;padding-bottom:40px}
+    font-family:system-ui,-apple-system,"Segoe UI",sans-serif;padding-bottom:calc(116px + env(safe-area-inset-bottom,0px))}
   header{background:var(--yellow);border-bottom:6px solid #141414;padding:20px 16px;text-align:center}
   header h1{margin:0;font-size:1.5rem}
   header p{margin:6px 0 0;font-weight:600;color:#3a2100}
@@ -81,6 +81,20 @@
   .chips button{background:var(--bg);border:1.5px solid var(--line);border-radius:999px;padding:9px 15px;min-height:42px}
   .chips button.on{background:#141414;color:var(--yellow);border-color:#141414}
   .new-badge{background:var(--brand);color:#fff;border-radius:999px;padding:2px 9px;font-size:.82rem;margin-left:6px}
+  .topbar{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:14px 0}
+  .topbar .conn{font-weight:800;font-size:.95rem}
+  .topbar button{min-height:44px;padding:10px 18px}
+  .bottom-nav{position:fixed;left:0;right:0;bottom:0;z-index:50;background:#141414;
+    border-top:4px solid var(--yellow);
+    padding:8px 10px calc(8px + env(safe-area-inset-bottom,0px))}
+  .bottom-nav-inner{max-width:860px;margin:0 auto;display:flex;gap:8px}
+  .bottom-nav button{position:relative;flex:1;min-height:64px;border-radius:14px;
+    background:transparent;color:#fff;font-size:1rem;padding:8px 4px;
+    display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px}
+  .bottom-nav button .tab-icon{font-size:1.5rem;line-height:1}
+  .bottom-nav button.on{background:var(--yellow);color:#141414}
+  .tab-badge{position:absolute;top:6px;right:10px;background:var(--brand);color:#fff;
+    border-radius:999px;min-width:25px;padding:2px 7px;font-size:.82rem;font-weight:900;text-align:center}
 </style>
 </head>
 <body>
@@ -109,85 +123,118 @@
 
   <!-- ADMIN -->
   <section id="adminArea" class="hidden">
-    <div class="toolbar">
-      <button class="dark" id="addBtn" type="button">➕ Novo produto</button>
-      <button class="ghost" id="seedBtn" type="button">Publicar cardápio inicial</button>
+    <div class="topbar">
+      <span class="conn" id="connStatus">🟡 conectando…</span>
       <button class="ghost" id="logoutBtn" type="button">Sair</button>
     </div>
-    <article class="card" id="ordersCard">
-      <h2 style="margin-top:0">🧾 Pedidos <span class="new-badge hidden" id="newOrdersBadge">0 novos</span></h2>
-      <p class="hint">Pedidos do cardápio em tempo real. Aceite, prepare e clique em
-        <b>Pedido pronto</b> — pedidos de entrega passam para o entregador aceitar.</p>
-      <div class="chips" id="orderFilters">
-        <button type="button" data-filter="ativos" class="on">Ativos</button>
-        <button type="button" data-filter="aguardando">⏳ Novos</button>
-        <button type="button" data-filter="aceito">👨‍🍳 Preparando</button>
-        <button type="button" data-filter="pronto">✅ Prontos</button>
-        <button type="button" data-filter="saiu">🛵 Saiu</button>
-        <button type="button" data-filter="fim">Entregues/recusados</button>
-        <button type="button" data-filter="todos">Todos</button>
-      </div>
-      <p class="hint" id="ordersStatus">Carregando pedidos…</p>
-      <div id="orderList"></div>
-    </article>
-    <article class="card" id="storeCard">
-      <h2 style="margin-top:0">🏪 Informações do estabelecimento</h2>
-      <p class="hint">Nome, taxa, dias/horário e pausas. Salvar vale na hora para os clientes.</p>
-      <label for="storeName">Nome do estabelecimento</label>
-      <input type="text" id="storeName" value="Casa do Lanche" />
-      <div class="row">
-        <div>
-          <label for="storeFee">Taxa de entrega (R$)</label>
-          <input type="number" id="storeFee" step="0.50" min="0" value="3.00" />
+
+    <!-- ABA PEDIDOS -->
+    <div class="tab-panel" id="tab-pedidos" role="tabpanel" aria-labelledby="tabBtn-pedidos">
+      <article class="card" id="ordersCard">
+        <h2 style="margin-top:0">🧾 Pedidos <span class="new-badge hidden" id="newOrdersBadge">0 novos</span></h2>
+        <p class="hint">Pedidos do cardápio em tempo real. Aceite, prepare e clique em
+          <b>Pedido pronto</b> — pedidos de entrega passam para o entregador aceitar.</p>
+        <div class="chips" id="orderFilters">
+          <button type="button" data-filter="ativos" class="on">Ativos</button>
+          <button type="button" data-filter="aguardando">⏳ Novos</button>
+          <button type="button" data-filter="aceito">👨‍🍳 Preparando</button>
+          <button type="button" data-filter="pronto">✅ Prontos</button>
+          <button type="button" data-filter="saiu">🛵 Saiu</button>
+          <button type="button" data-filter="fim">Entregues/recusados</button>
+          <button type="button" data-filter="todos">Todos</button>
         </div>
-        <div>
-          <label for="storeMinOrder">Pedido mínimo para entrega (R$)</label>
-          <input type="number" id="storeMinOrder" step="0.50" min="0" value="15.00" />
-          <p class="hint">Vale só para entrega (retirada sem mínimo). 0 = sem mínimo.</p>
-        </div>
-      </div>
-      <label class="check">
-        <input type="checkbox" id="storePaused" />
-        Pausar a loja agora (não recebe pedidos)
-      </label>
-      <label>Dias de funcionamento</label>
-      <div class="days" id="storeDays">
-        <label><input type="checkbox" value="1" /> Seg</label>
-        <label><input type="checkbox" value="2" /> Ter</label>
-        <label><input type="checkbox" value="3" /> Qua</label>
-        <label><input type="checkbox" value="4" checked /> Qui</label>
-        <label><input type="checkbox" value="5" checked /> Sex</label>
-        <label><input type="checkbox" value="6" checked /> Sáb</label>
-        <label><input type="checkbox" value="0" checked /> Dom</label>
-      </div>
-      <div class="row">
-        <div>
-          <label for="storeOpen">Horário de abertura</label>
-          <input type="time" id="storeOpen" value="18:00" />
-        </div>
-        <div>
-          <label for="storeClose">Horário de fechamento</label>
-          <input type="time" id="storeClose" value="22:00" />
-        </div>
-      </div>
-      <label>Pausar a loja em um dia específico</label>
-      <div class="row">
-        <div><input type="date" id="pauseDate" /></div>
-        <div><button class="dark" type="button" id="pauseDateBtn" style="width:100%">⏸ Pausar nesse dia</button></div>
-      </div>
+        <p class="hint" id="ordersStatus">Carregando pedidos…</p>
+        <div id="orderList"></div>
+      </article>
+    </div>
+
+    <!-- ABA CARDÁPIO -->
+    <div class="tab-panel hidden" id="tab-cardapio" role="tabpanel" aria-labelledby="tabBtn-cardapio">
       <div class="toolbar">
-        <button class="ghost" type="button" id="pauseTodayBtn">⏸ Pausar hoje</button>
+        <button class="dark" id="addBtn" type="button">➕ Novo produto</button>
+        <button class="ghost" id="seedBtn" type="button">Publicar cardápio inicial</button>
       </div>
-      <ul class="pause-list" id="pauseList"></ul>
-      <p class="hint" id="pauseEmpty">Nenhum dia pausado.</p>
-      <div class="actions">
-        <button class="green" type="button" id="storeSaveBtn">💾 Salvar informações da loja</button>
+      <div class="stock-alert" id="stockAlert" role="status" aria-live="polite"></div>
+      <p class="hint" id="statusLine">Carregando produtos…</p>
+      <div id="productList"></div>
+    </div>
+
+    <!-- ABA LOJA -->
+    <div class="tab-panel hidden" id="tab-loja" role="tabpanel" aria-labelledby="tabBtn-loja">
+      <article class="card" id="storeCard">
+        <h2 style="margin-top:0">🏪 Informações do estabelecimento</h2>
+        <p class="hint">Nome, taxa, dias/horário e pausas. Salvar vale na hora para os clientes.</p>
+        <label for="storeName">Nome do estabelecimento</label>
+        <input type="text" id="storeName" value="Casa do Lanche" />
+        <div class="row">
+          <div>
+            <label for="storeFee">Taxa de entrega (R$)</label>
+            <input type="number" id="storeFee" step="0.50" min="0" value="3.00" />
+          </div>
+          <div>
+            <label for="storeMinOrder">Pedido mínimo para entrega (R$)</label>
+            <input type="number" id="storeMinOrder" step="0.50" min="0" value="15.00" />
+            <p class="hint">Vale só para entrega (retirada sem mínimo). 0 = sem mínimo.</p>
+          </div>
+        </div>
+        <label class="check">
+          <input type="checkbox" id="storePaused" />
+          Pausar a loja agora (não recebe pedidos)
+        </label>
+        <label>Dias de funcionamento</label>
+        <div class="days" id="storeDays">
+          <label><input type="checkbox" value="1" /> Seg</label>
+          <label><input type="checkbox" value="2" /> Ter</label>
+          <label><input type="checkbox" value="3" /> Qua</label>
+          <label><input type="checkbox" value="4" checked /> Qui</label>
+          <label><input type="checkbox" value="5" checked /> Sex</label>
+          <label><input type="checkbox" value="6" checked /> Sáb</label>
+          <label><input type="checkbox" value="0" checked /> Dom</label>
+        </div>
+        <div class="row">
+          <div>
+            <label for="storeOpen">Horário de abertura</label>
+            <input type="time" id="storeOpen" value="18:00" />
+          </div>
+          <div>
+            <label for="storeClose">Horário de fechamento</label>
+            <input type="time" id="storeClose" value="22:00" />
+          </div>
+        </div>
+        <label>Pausar a loja em um dia específico</label>
+        <div class="row">
+          <div><input type="date" id="pauseDate" /></div>
+          <div><button class="dark" type="button" id="pauseDateBtn" style="width:100%">⏸ Pausar nesse dia</button></div>
+        </div>
+        <div class="toolbar">
+          <button class="ghost" type="button" id="pauseTodayBtn">⏸ Pausar hoje</button>
+        </div>
+        <ul class="pause-list" id="pauseList"></ul>
+        <p class="hint" id="pauseEmpty">Nenhum dia pausado.</p>
+        <div class="actions">
+          <button class="green" type="button" id="storeSaveBtn">💾 Salvar informações da loja</button>
+        </div>
+      </article>
+    </div>
+
+    <!-- MENU INFERIOR (só aparece após login: está dentro de #adminArea) -->
+    <nav class="bottom-nav" aria-label="Menu do Admin">
+      <div class="bottom-nav-inner" role="tablist">
+        <button type="button" role="tab" id="tabBtn-pedidos" data-tab="pedidos" class="on"
+                aria-selected="true" aria-controls="tab-pedidos">
+          <span class="tab-icon">🧾</span><span>Pedidos</span>
+          <span class="tab-badge hidden" id="tabOrdersBadge">0</span>
+        </button>
+        <button type="button" role="tab" id="tabBtn-cardapio" data-tab="cardapio"
+                aria-selected="false" aria-controls="tab-cardapio">
+          <span class="tab-icon">🍔</span><span>Cardápio</span>
+        </button>
+        <button type="button" role="tab" id="tabBtn-loja" data-tab="loja"
+                aria-selected="false" aria-controls="tab-loja">
+          <span class="tab-icon">🏪</span><span>Loja</span>
+        </button>
       </div>
-    </article>
-    <div class="stock-alert" id="stockAlert" role="status" aria-live="polite"></div>
-    <p class="hint" id="statusLine">Carregando produtos…</p>
-    <div id="productList"></div>
-  </section>
+    </nav>  </section>
 
   <!-- INSTRUÇÕES / REGRAS -->
   <section class="card">
@@ -295,6 +342,7 @@ let knownNewOrders = null;
 onAuthStateChanged(auth, user => {
   $("loginCard").classList.toggle("hidden", !!user);
   $("adminArea").classList.toggle("hidden", !user);
+  if (user) showTab("pedidos");
   if (user && !unsub) {
     unsub = onSnapshot(col, snap => {
       const docs = snap.docs.map(d => ({id:d.id, ...d.data()}));
@@ -654,6 +702,8 @@ function subscribeOrders(){
       .sort((a,b) => ts(b) - ts(a)).slice(0, 100);
     ordersSync = (snap.metadata.fromCache ? "🟡 reconectando…" : "🟢 conectado") +
       " · atualizado " + new Date().toLocaleTimeString("pt-BR");
+    $("connStatus").textContent =
+      snap.metadata.fromCache ? "🟡 reconectando…" : "🟢 conectado";
     const novos = orders.filter(o => o.status === "aguardando");
     if (knownNewOrders !== null) {
       const fresh = novos.filter(o => !knownNewOrders.has(o.id));
@@ -667,8 +717,12 @@ function subscribeOrders(){
     const badge = $("newOrdersBadge");
     badge.textContent = novos.length + (novos.length === 1 ? " novo" : " novos");
     badge.classList.toggle("hidden", !novos.length);
+    const tabBadge = $("tabOrdersBadge");
+    tabBadge.textContent = novos.length;
+    tabBadge.classList.toggle("hidden", !novos.length);
     renderOrders();
   }, err => {
+    $("connStatus").textContent = "🔴 sem conexão";
     $("ordersStatus").textContent = "Não foi possível ler os pedidos (" + err.code +
       "). Confira se a regra da coleção pedidos foi publicada no Firestore.";
   });
@@ -755,6 +809,23 @@ document.querySelectorAll("#orderFilters [data-filter]").forEach(btn =>
     document.querySelectorAll("#orderFilters [data-filter]").forEach(b =>
       b.classList.toggle("on", b === btn));
     renderOrders();
+  }));
+/* ----- navegação por abas (menu inferior) -----
+   Só mostra/esconde painéis: os listeners de pedidos/produtos e o bipe
+   continuam funcionando mesmo com outra aba aberta. */
+function showTab(name){
+  document.querySelectorAll("[data-tab]").forEach(btn => {
+    const on = btn.dataset.tab === name;
+    btn.classList.toggle("on", on);
+    btn.setAttribute("aria-selected", on ? "true" : "false");
+  });
+  document.querySelectorAll(".tab-panel").forEach(panel =>
+    panel.classList.toggle("hidden", panel.id !== "tab-" + name));
+}
+document.querySelectorAll("[data-tab]").forEach(btn =>
+  btn.addEventListener("click", () => {
+    showTab(btn.dataset.tab);
+    window.scrollTo({top:0, behavior:"smooth"});
   }));
 </script>
 </body>
