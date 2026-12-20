@@ -1,7 +1,7 @@
 // Service worker do cardápio Casa do Lanche.
 // HTML: network-first (sempre busca a versão nova; cache só como reserva offline).
 // Ícones/manifest: cache-first.
-const CACHE = "casa-do-lanche-v1";
+const CACHE = "casa-do-lanche-v2";
 const CORE = ["/", "/index.html", "/manifest.webmanifest", "/icon.svg"];
 
 self.addEventListener("install", (event) => {
@@ -28,14 +28,19 @@ self.addEventListener("fetch", (event) => {
     url.pathname === "/" || url.pathname.endsWith(".html");
   if (isHtml) {
     // Network-first: cardápio atualizado sempre que houver internet.
+    // Network-first com teto de 2,5s: rede lenta não segura a abertura do app;
+    // se estourar, usa a cópia em cache e a rede atualiza para a próxima abertura.
+    const network = fetch(req).then((res) => {
+      const copy = res.clone();
+      caches.open(CACHE).then((cache) => cache.put(req, copy));
+      return res;
+    });
     event.respondWith(
-      fetch(req)
-        .then((res) => {
-          const copy = res.clone();
-          caches.open(CACHE).then((cache) => cache.put(req, copy));
-          return res;
-        })
-        .catch(() => caches.match(req).then((hit) => hit || caches.match("/index.html")))
+      Promise.race([
+        network,
+        new Promise((resolve) => setTimeout(() =>
+          caches.match(req).then((hit) => { if (hit) resolve(hit); }), 2500))
+      ]).catch(() => caches.match(req).then((hit) => hit || caches.match("/index.html")))
     );
     return;
   }

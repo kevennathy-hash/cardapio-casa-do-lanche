@@ -233,7 +233,7 @@ service cloud.firestore {
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
 import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged }
   from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
-import { getFirestore, collection, doc, setDoc, deleteDoc, updateDoc, onSnapshot, getDocs, query, orderBy, limit, serverTimestamp, arrayUnion }
+import { initializeFirestore, collection, doc, setDoc, deleteDoc, updateDoc, onSnapshot, getDocs, serverTimestamp, arrayUnion, enableNetwork }
   from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 
 const firebaseConfig = {
@@ -246,7 +246,12 @@ const firebaseConfig = {
 };
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
-const db = getFirestore(app, "ai-studio-44c20e01-5845-4ebe-9b23-879498db07e2");
+const db = initializeFirestore(app, {experimentalAutoDetectLongPolling: true}, "ai-studio-44c20e01-5845-4ebe-9b23-879498db07e2");
+const wake = () => { if (!document.hidden) enableNetwork(db).catch(()=>{}); };
+document.addEventListener("visibilitychange", wake);
+window.addEventListener("online", wake);
+window.addEventListener("focus", wake);
+let ordersSync = "";
 const col = collection(db, "cardapio_produtos");
 
 const $ = id => document.getElementById(id);
@@ -641,9 +646,14 @@ function beep(){
   } catch(e) {}
 }
 function subscribeOrders(){
-  const q = query(collection(db, "pedidos"), orderBy("criadoEm", "desc"), limit(100));
-  unsubOrders = onSnapshot(q, snap => {
-    orders = snap.docs.map(d => ({id:d.id, ...d.data()}));
+  // Sem orderBy: pedido com serverTimestamp ainda pendente não some/atrasa na lista;
+  // ordena no aparelho por criadoEmMs (ou criadoEm) e corta nos 100 mais recentes.
+  unsubOrders = onSnapshot(collection(db, "pedidos"), {includeMetadataChanges: true}, snap => {
+    const ts = o => o.criadoEmMs || (o.criadoEm?.toMillis ? o.criadoEm.toMillis() : 0);
+    orders = snap.docs.map(d => ({id:d.id, ...d.data()}))
+      .sort((a,b) => ts(b) - ts(a)).slice(0, 100);
+    ordersSync = (snap.metadata.fromCache ? "🟡 reconectando…" : "🟢 conectado") +
+      " · atualizado " + new Date().toLocaleTimeString("pt-BR");
     const novos = orders.filter(o => o.status === "aguardando");
     if (knownNewOrders !== null) {
       const fresh = novos.filter(o => !knownNewOrders.has(o.id));
@@ -673,7 +683,7 @@ function orderVisible(o){
 function renderOrders(){
   const list = orders.filter(orderVisible);
   $("ordersStatus").textContent = orders.length
-    ? list.length + " pedido(s) nesta lista · " + orders.length + " no total (últimos 100)."
+    ? list.length + " pedido(s) nesta lista · " + orders.length + " no total (últimos 100). " + ordersSync
     : "Nenhum pedido ainda. Quando um cliente enviar pelo cardápio, aparece aqui na hora.";
   const rank = {aguardando:0, aceito:1, pronto:2, saiu:3, entregue:4, recusado:5};
   list.sort((a,b) => (rank[a.status]??9) - (rank[b.status]??9));

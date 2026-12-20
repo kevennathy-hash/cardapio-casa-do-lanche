@@ -116,8 +116,8 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
 import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged }
   from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
-import { getFirestore, collection, doc, updateDoc, onSnapshot, query, orderBy, limit,
-  serverTimestamp, arrayUnion }
+import { initializeFirestore, collection, doc, updateDoc, onSnapshot,
+  serverTimestamp, arrayUnion, enableNetwork }
   from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 
 const firebaseConfig = {
@@ -130,7 +130,12 @@ const firebaseConfig = {
 };
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
-const db = getFirestore(app, "ai-studio-44c20e01-5845-4ebe-9b23-879498db07e2");
+const db = initializeFirestore(app, {experimentalAutoDetectLongPolling: true}, "ai-studio-44c20e01-5845-4ebe-9b23-879498db07e2");
+const wake = () => { if (!document.hidden) enableNetwork(db).catch(()=>{}); };
+document.addEventListener("visibilitychange", wake);
+window.addEventListener("online", wake);
+window.addEventListener("focus", wake);
+let ordersSync = "";
 const STORE_ADDRESS = "Rua da Piçarra, 181, Centro, Pirapemas-MA";
 
 const $ = id => document.getElementById(id);
@@ -167,9 +172,12 @@ onAuthStateChanged(auth, user => {
   $("loginCard").classList.toggle("hidden", !!user);
   $("driverArea").classList.toggle("hidden", !user);
   if (user && !unsub) {
-    const q = query(collection(db, "pedidos"), orderBy("criadoEm", "desc"), limit(100));
-    unsub = onSnapshot(q, snap => {
-      orders = snap.docs.map(d => ({id:d.id, ...d.data()}));
+    unsub = onSnapshot(collection(db, "pedidos"), {includeMetadataChanges: true}, snap => {
+      const ts = o => o.criadoEmMs || (o.criadoEm?.toMillis ? o.criadoEm.toMillis() : 0);
+      orders = snap.docs.map(d => ({id:d.id, ...d.data()}))
+        .sort((a,b) => ts(b) - ts(a)).slice(0, 100);
+      ordersSync = (snap.metadata.fromCache ? "🟡 reconectando…" : "🟢 conectado") +
+        " · atualizado " + new Date().toLocaleTimeString("pt-BR");
       const ready = readyOrders();
       if (knownReady !== null) {
         const fresh = ready.filter(o => !knownReady.has(o.id));
@@ -267,9 +275,10 @@ function render(){
   const ready = readyOrders();
   const mine = mineOrders();
   const done = doneOrders();
-  $("readyStatus").textContent = ready.length
+  $("readyStatus").textContent = (ready.length
     ? ready.length + " pedido(s) pronto(s). Aceite um por um para não esquecer nenhum."
-    : "Nenhum pedido pronto agora. Quando a loja marcar “Pedido pronto”, aparece aqui na hora.";
+    : "Nenhum pedido pronto agora. Quando a loja marcar “Pedido pronto”, aparece aqui na hora.")
+    + (ordersSync ? " " + ordersSync : "");
   $("readyList").innerHTML = ready.map(o => orderCard(o, {action:"accept"})).join("");
   $("mineStatus").textContent = mine.length
     ? mine.length + " pedido(s) com você, na ordem da rota (B, C, D…)."
