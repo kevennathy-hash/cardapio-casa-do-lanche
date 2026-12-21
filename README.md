@@ -90,6 +90,47 @@ service cloud.firestore {
         && request.auth.token.email in ['topjogosc@gmail.com', 'ENTREGADOR_EMAIL_AQUI'];
       allow delete: if request.auth != null
         && request.auth.token.email == 'topjogosc@gmail.com';
+
+      // Chat temporário do pedido: mensagens em pedidos/{pedido}/mensagens.
+      // Cliente não tem login: quem conhece o ID do pedido (20 caracteres
+      // aleatórios, só no aparelho de quem pediu) lê e escreve como
+      // "cliente". Admin/entregador precisam estar logados com os e-mails
+      // da equipe. Escrita só com o pedido em andamento; depois de
+      // finalizado o chat vira somente leitura (a interface esconde após
+      // 24h e o cron do Worker apaga as mensagens após 7 dias).
+      match /mensagens/{mensagem} {
+        function equipe() {
+          return request.auth != null
+            && request.auth.token.email in ['topjogosc@gmail.com', 'ENTREGADOR_EMAIL_AQUI'];
+        }
+        function pedidoExiste() {
+          return exists(/databases/$(database)/documents/pedidos/$(pedido));
+        }
+        function pedidoEmAndamento() {
+          return get(/databases/$(database)/documents/pedidos/$(pedido)).data.status
+            in ['aguardando', 'aceito', 'pronto', 'saiu'];
+        }
+        allow read: if pedidoExiste();
+        allow create: if pedidoEmAndamento()
+          && request.resource.data.keys().hasOnly(
+               ['texto', 'autor', 'nome', 'criadoEm', 'criadoEmMs'])
+          && request.resource.data.keys().hasAll(
+               ['texto', 'autor', 'nome', 'criadoEm', 'criadoEmMs'])
+          && request.resource.data.texto is string
+          && request.resource.data.texto.size() > 0
+          && request.resource.data.texto.size() <= 500
+          && request.resource.data.nome is string
+          && request.resource.data.nome.size() <= 80
+          && request.resource.data.autor in ['cliente', 'admin', 'entregador']
+          && (request.resource.data.autor == 'cliente' || equipe())
+          && request.resource.data.criadoEm == request.time
+          && request.resource.data.criadoEmMs is int
+          && request.resource.data.criadoEmMs <= request.time.toMillis()
+          && request.resource.data.criadoEmMs > request.time.toMillis() - 600000;
+        // Ninguém edita nem apaga pela interface; a limpeza após 7 dias é
+        // feita pelo Worker com a conta de serviço (ignora as regras).
+        allow update, delete: if false;
+      }
     }
     match /{document=**} {
       allow read, write: if false;
@@ -98,7 +139,7 @@ service cloud.firestore {
 }
 ```
 
-> ⚠️ **Troque `ENTREGADOR_EMAIL_AQUI`** (nas duas linhas) pelo e-mail do login
+> ⚠️ **Troque `ENTREGADOR_EMAIL_AQUI`** (nas três linhas) pelo e-mail do login
 > do entregador criado no Firebase Authentication. Sem publicar esse bloco,
 > os pedidos não gravam e o cliente cai para o WhatsApp.
 >
@@ -162,6 +203,7 @@ entra no push):
 | `pedido_novo` | cliente, ao criar o pedido | `papel=admin` | “Pedido novo” — “Pedido #CL-XXXXXX chegou!” |
 | `pedido_pronto` | Admin, ao marcar pronto (só entrega) | `papel=entregador` | “Pedido pronto para entrega” |
 | `status_cliente` (`status`: `aceito`/`pronto`/`saiu`/`entregue`/`recusado`) | Admin (aceito/pronto/recusado/entregue-retirada) e entregador (saiu/entregue) | `pedido_id=<pedidoId>` | mensagem de status amigável em pt-BR (ex.: “Saiu para entrega”) |
+| `chat_mensagem` (`autor`: `cliente`/`admin`/`entregador`) | quem enviou a mensagem no chat do pedido | os outros dois papéis (`pedido_id=<pedidoId>` e/ou `papel=admin`/`papel=entregador`) | “💬 Nova mensagem” — só avisa, **sem o conteúdo** da mensagem; no máximo 1 aviso a cada 10s por pedido+autor |
 
 O Worker valida evento/status/tipo contra listas fechadas, o formato do
 `pedidoId` e do `numero` (`CL-XXXXXX`), limita o corpo a 1 KB e chama a
@@ -223,6 +265,49 @@ livre nem para outra pessoa). Para o tamanho do negócio o risco é
 aceito; a mitigação futura, se um dia incomodar, é exigir um token no
 endpoint (ou validar o pedido no Firestore antes de enviar).
 
+
+## Chat temporário por pedido
+
+Cada pedido tem um chat próprio (cliente, Admin e entregador na mesma
+conversa), guardado na subcoleção `pedidos/{id}/mensagens` do Firestore
+(texto de até 500 caracteres, autor, nome de exibição e horário).
+
+- **Cliente**: botão “💬 Conversar sobre este pedido” no detalhe do
+  pedido (sem login; identificado pelo pedido salvo no aparelho), com
+  selo de mensagens não lidas no botão e no card da lista “Meus pedidos”.
+  Pedido Pix ainda não pago não tem chat — a loja nem viu o pedido.
+- **Admin**: botão “💬 Chat” em cada pedido, com selo de não lidas.
+- **Entregador**: botão “💬 Chat” nos pedidos prontos, nos que estão com
+  ele e nos entregues recentes, também com selo de não lidas.
+- Tudo em tempo real (`onSnapshot`, últimas 50 mensagens por pedido).
+- Mensagem nova dispara push `chat_mensagem` para os outros dois papéis
+  (só o aviso, sem o texto da mensagem).
+
+**Temporário de verdade:** o chat fica aberto enquanto o pedido está em
+andamento (`aguardando`/`aceito`/`pronto`/`saiu` — a regra do Firestore
+confere o status do pedido e barra escrita fora disso). Depois de
+entregue/recusado/cancelado, vira **somente leitura por 24h** e então
+some da interface (“Chat encerrado”). As mensagens são **apagadas pelo
+cron do Worker após 7 dias** do fim do pedido — isso usa o segredo
+`FIREBASE_SERVICE_ACCOUNT_JSON` (o mesmo do Pix); sem ele, nada é
+apagado no banco, o chat apenas some da interface.
+
+> ⚠️ **Limitação de segurança (honesta):** o cliente não tem login, então
+> a regra prática é: quem conhecer o **ID do pedido** (20 caracteres
+> aleatórios, guardado só no aparelho de quem pediu e nos painéis da
+> equipe) consegue ler a conversa e escrever nela como “cliente”
+> enquanto o pedido está em andamento. As mitigações são o ID longo e
+> não adivinhável, texto limitado a 500 caracteres, escrita só com o
+> pedido em andamento e autor `admin`/`entregador` exigindo login da
+> equipe. Não compartilhe links/prints com o ID do pedido. Se um dia
+> isso incomodar, o caminho é login do cliente (Firebase Auth) amarrado
+> ao pedido.
+
+Para o chat funcionar é preciso publicar a regra da subcoleção
+`mensagens` (bloco dentro de `match /pedidos/{pedido}` nas regras
+acima, trocando `ENTREGADOR_EMAIL_AQUI` pelo e-mail do entregador).
+Sem ela, os painéis mostram “chat ainda não ativado” e o resto do
+sistema segue normal.
 
 ## Pagamento Pix (Mercado Pago)
 

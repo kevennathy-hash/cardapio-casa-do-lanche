@@ -637,6 +637,48 @@
     .bag-head h2,.myorder h2,.profile-head h2{font-size:2rem}
     .step .badge{margin-left:0}
   }
+
+  /* Chat temporário por pedido */
+  .chat-btn{position:relative}
+  .chat-badge{display:inline-grid;place-items:center;min-width:24px;height:24px;
+    padding:0 7px;border-radius:999px;background:#d92d20;color:#fff;
+    font-size:.82rem;font-weight:900;margin-left:8px;vertical-align:middle}
+  .chat-overlay{position:fixed;inset:0;background:rgba(20,16,4,.5);z-index:120;
+    display:flex;align-items:flex-end;justify-content:center}
+  .chat-overlay.hidden{display:none !important}
+  .chat-sheet{background:#fff8ea;width:min(560px,100%);height:min(84dvh,740px);
+    border-radius:28px 28px 0 0;display:flex;flex-direction:column;overflow:hidden;
+    box-shadow:0 -18px 50px rgba(0,0,0,.35)}
+  .chat-head{display:flex;align-items:center;gap:12px;padding:16px 18px;
+    background:linear-gradient(180deg,#ffd21f,#ffc400)}
+  .chat-head .ct{flex:1;min-width:0}
+  .chat-head b{font-size:1.15rem;display:block}
+  .chat-head span{font-size:.9rem;font-weight:700;color:#5c4a00}
+  .chat-close{border:0;background:#111;color:#fff;border-radius:14px;
+    min-width:48px;min-height:48px;font-size:1.1rem;font-weight:900;cursor:pointer}
+  .chat-msgs{flex:1;overflow-y:auto;padding:16px;display:flex;flex-direction:column;gap:10px}
+  .chat-empty{text-align:center;color:#8a7d68;font-weight:700;padding:26px 10px;line-height:1.5}
+  .chat-msg{max-width:82%;padding:10px 14px;border-radius:20px;background:#fff;
+    box-shadow:0 4px 14px rgba(60,45,0,.10);align-self:flex-start;line-height:1.4;
+    word-break:break-word}
+  .chat-msg.mine{align-self:flex-end;background:#ffe9a8}
+  .chat-msg .who{display:block;font-size:.78rem;font-weight:900;color:#8a5a00;margin-bottom:2px}
+  .chat-msg .when{display:block;font-size:.72rem;color:#9a8c72;margin-top:4px;text-align:right}
+  .chat-form{display:flex;gap:10px;padding:12px 14px calc(12px + env(safe-area-inset-bottom));
+    background:#fff;border-top:1px solid #f0e4c8}
+  .chat-form input{flex:1;min-width:0;border:2px solid #f0e4c8;border-radius:16px;
+    padding:13px 15px;font:inherit;font-size:1rem}
+  .chat-form button{border:0;border-radius:16px;padding:0 20px;min-height:52px;
+    background:linear-gradient(180deg,#ffd21f,#ffc400);font-weight:900;cursor:pointer}
+  .chat-form button:disabled{opacity:.55}
+  .chat-note{padding:12px 16px;text-align:center;font-weight:800;color:#8a5a00;background:#fff3cf}
+
+  #myOrderChatBtn{flex:1;background:linear-gradient(180deg,#ffd21f,#ffc400);
+    border:0;font-weight:900;cursor:pointer;color:var(--ink)}
+  #myOrderChatBtn:disabled{opacity:.6;cursor:default}
+  .oc-chat-badge{display:inline-grid;place-items:center;min-width:24px;height:24px;
+    padding:0 7px;border-radius:999px;background:#d92d20;color:#fff;
+    font-size:.82rem;font-weight:900;margin-left:8px;vertical-align:middle}
 </style>
 </head>
 <body data-tab="inicio">
@@ -704,6 +746,7 @@
     <div class="timeline"><div class="steps" id="myOrderSteps"></div></div>
     <div class="items2" id="myOrderItems"></div>
     <div class="acts">
+      <button type="button" id="myOrderChatBtn">💬 Conversar sobre este pedido</button>
       <a id="myOrderWhats" href="https://wa.me/5598984492232" target="_blank" rel="noopener">💬 Falar no WhatsApp</a>
       <button type="button" id="myOrderClose">🏠 Voltar ao início</button>
     </div>
@@ -1707,6 +1750,7 @@
     if(selectedOrderId && ids.indexOf(selectedOrderId) < 0)
       ids = [selectedOrderId].concat(ids).slice(0, 10);
     if(window.__casaDoLancheWatchOrders) window.__casaDoLancheWatchOrders(ids);
+    if(window.__casaDoLancheChatSync) window.__casaDoLancheChatSync();
     else if(ids.length && window.__casaDoLancheWatchOrder)
       window.__casaDoLancheWatchOrder(ids[0]);
   }
@@ -1748,6 +1792,10 @@
         finished ? "🧾" : "🛵") + "</span>" +
       "<span class='oc-main'><span class='oc-num'>#" + esc(o.numero || "—") +
       "</span> <span class='oc-status'>" + esc(shortStatus(o)) + "</span>" +
+      ((window.__chatUnreadCliente && window.__chatUnreadCliente[o.id])
+        ? "<span class='oc-chat-badge'>💬 " +
+          (window.__chatUnreadCliente[o.id] > 9 ? "9+" : window.__chatUnreadCliente[o.id]) +
+          "</span>" : "") +
       (meta ? "<span class='oc-meta' style='display:block'>" + esc(meta) + "</span>" : "") +
       "</span>" +
       (o.status === "aguardando_pagamento"
@@ -1943,7 +1991,57 @@
     var msg = "Olá, " + CONFIG.storeName + "! Sobre meu pedido " +
       (o.numero ? "#" + o.numero : "") + " (" + info.title + ")";
     $("myOrderWhats").href = "https://wa.me/" + WHATSAPP + "?text=" + encodeURIComponent(msg);
+    renderChatBtn(o);
+    if(window.__casaDoLancheChatSync) window.__casaDoLancheChatSync();
   }
+  /* ----- chat temporário por pedido: estado e botão do detalhe -----
+     Aberto em andamento; finalizado = somente leitura por 24h; depois
+     some ("chat encerrado"). Pix não pago ainda não tem chat (a loja
+     nem viu o pedido). O modal/listeners ficam no módulo do Firestore. */
+  function chatEstadoCliente(o){
+    if(!o) return "encerrado";
+    if(o.status === "aguardando_pagamento") return "pagamento";
+    if(["aguardando","aceito","pronto","saiu"].indexOf(o.status) >= 0) return "aberto";
+    if(["entregue","recusado","cancelado"].indexOf(o.status) >= 0){
+      var paraMs = function(v){
+        return v && v.toMillis ? v.toMillis()
+          : v instanceof Date ? v.getTime()
+          : typeof v === "number" ? v : 0;
+      };
+      var hist = Array.isArray(o.historico) ? o.historico : [];
+      var fim = paraMs(o.entregueEm) || paraMs(o.recusadoEm) ||
+        (hist.length ? paraMs(hist[hist.length - 1].em) : 0) ||
+        paraMs(o.atualizadoEm) || paraMs(o.criadoEmMs) || 0;
+      return Date.now() - fim < 24 * 60 * 60 * 1000 ? "leitura" : "encerrado";
+    }
+    return "encerrado";
+  }
+  function renderChatBtn(o){
+    var btn = $("myOrderChatBtn");
+    if(!btn || !o) return;
+    var estado = chatEstadoCliente(o);
+    var n = (window.__chatUnreadCliente && window.__chatUnreadCliente[o.id]) || 0;
+    btn.dataset.orderId = o.id || "";
+    btn.disabled = estado === "encerrado" || estado === "pagamento";
+    btn.innerHTML =
+      estado === "pagamento" ? "💬 Chat abre após o pagamento" :
+      estado === "encerrado" ? "💬 Chat encerrado" :
+      estado === "leitura" ? "💬 Ver conversa (somente leitura)" :
+      "💬 Conversar sobre este pedido" +
+        (n ? "<span class='chat-badge'>" + (n > 9 ? "9+" : n) + "</span>" : "");
+  }
+  window.__casaDoLancheChatEstado = chatEstadoCliente;
+  window.__casaDoLancheGetOrder = function(id){
+    var meta = orderMeta(id);
+    return meta ? mergedOrder(meta) : (ordersData[id] || null);
+  };
+  window.__casaDoLancheRenderOrdersList = renderOrdersList;
+  window.__casaDoLancheRefreshOrderDetail = function(){
+    if(orderView === "detail" && selectedOrderId){
+      var meta = orderMeta(selectedOrderId);
+      if(meta) renderMyOrder(mergedOrder(meta), true);
+    } else renderOrdersList();
+  };
   window.__casaDoLancheOrderUpdate = renderMyOrder;
   /* ----- push OneSignal (fire-and-forget; a ponte AndroidPush só existe
      nos APKs — no navegador/PWA não faz nada e nunca trava o fluxo) ----- */
@@ -2623,7 +2721,7 @@
   // o cardápio embutido acima continua valendo (fallback).
   try {
     const { initializeApp, getApps } = await import("https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js");
-    const { initializeFirestore, getFirestore, collection, doc, addDoc, onSnapshot, serverTimestamp, enableNetwork } = await import("https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js");
+    const { initializeFirestore, getFirestore, collection, doc, addDoc, onSnapshot, query, orderBy, limit, serverTimestamp, enableNetwork } = await import("https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js");
     const firebaseConfig = {
       apiKey: "AIzaSyDOVyVu9YqyAEolhgUUAP7AypGFvhDKOBQ",
       authDomain: "gen-lang-client-0007053652.firebaseapp.com",
@@ -2725,10 +2823,187 @@
       }
       if (ids.length) window.__casaDoLancheWatchOrders(ids);
     } catch (e) {}
+
+    /* ----- chat temporário por pedido (pedidos/{id}/mensagens) -----
+       Cliente sem login: identificado pelo pedido salvo neste aparelho.
+       Aberto em andamento, somente leitura por 24h após finalizar. */
+    const CHAT_LIDO_KEY = "casaDoLancheChatLido:cliente";
+    let chatOpenId = null;
+    const chatMsgs = {};
+    const chatUnsubs = {};
+    const chatErros = {};
+    window.__chatUnreadCliente = {};
+    const chatEsc = (v) => String(v ?? "").replace(/[&<>"']/g,
+      (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+    const chatLidoMap = () => {
+      try { return JSON.parse(localStorage.getItem(CHAT_LIDO_KEY) || "{}") || {}; }
+      catch (e) { return {}; }
+    };
+    const chatMarcarLido = (id) => {
+      const msgs = chatMsgs[id] || [];
+      const ultimo = msgs.length ? (msgs[msgs.length - 1].criadoEmMs || 0) : 0;
+      const map = chatLidoMap();
+      map[id] = Math.max(map[id] || 0, ultimo, Date.now() - 1000);
+      try { localStorage.setItem(CHAT_LIDO_KEY, JSON.stringify(map)); } catch (e) {}
+      atualizarChatUnread();
+    };
+    const atualizarChatUnread = () => {
+      const lido = chatLidoMap();
+      const mapa = {};
+      Object.keys(chatMsgs).forEach((id) => {
+        mapa[id] = (chatMsgs[id] || []).filter((m) =>
+          m.autor !== "cliente" && (m.criadoEmMs || 0) > (lido[id] || 0)).length;
+      });
+      window.__chatUnreadCliente = mapa;
+      if (window.__casaDoLancheRefreshOrderDetail)
+        window.__casaDoLancheRefreshOrderDetail();
+    };
+    const chatEstadoDe = (id) => {
+      const o = window.__casaDoLancheGetOrder && window.__casaDoLancheGetOrder(id);
+      return o && window.__casaDoLancheChatEstado
+        ? window.__casaDoLancheChatEstado(o) : "encerrado";
+    };
+    window.__casaDoLancheChatSync = () => {
+      let ids = [];
+      try {
+        const list = JSON.parse(localStorage.getItem("casaDoLancheMeusPedidos") || "[]") || [];
+        ids = list.map((m) => m && m.id).filter(Boolean).slice(0, 10);
+      } catch (e) {}
+      const wanted = ids.filter((id) => ["aberto", "leitura"].includes(chatEstadoDe(id)));
+      Object.keys(chatUnsubs).forEach((id) => {
+        if (!wanted.includes(id)) {
+          try { chatUnsubs[id](); } catch (e) {}
+          delete chatUnsubs[id];
+        }
+      });
+      wanted.forEach((id) => {
+        if (chatUnsubs[id]) return;
+        const q = query(collection(db, "pedidos", id, "mensagens"),
+          orderBy("criadoEmMs", "desc"), limit(50));
+        chatUnsubs[id] = onSnapshot(q, (snap) => {
+          chatMsgs[id] = snap.docs.map((d) => ({id: d.id, ...d.data()})).reverse();
+          delete chatErros[id];
+          if (chatOpenId === id) { renderChatMsgs(); chatMarcarLido(id); }
+          else atualizarChatUnread();
+        }, (err) => {
+          chatErros[id] = err && err.code;
+          if (chatUnsubs[id]) { try { chatUnsubs[id](); } catch (e) {} delete chatUnsubs[id]; }
+          if (chatOpenId === id) renderChatMsgs();
+          if (err.code !== "permission-denied")
+            setTimeout(() => window.__casaDoLancheChatSync(), 3000);
+        });
+      });
+    };
+    const renderChatMsgs = () => {
+      const box = document.getElementById("chatMsgs");
+      const o = window.__casaDoLancheGetOrder &&
+        window.__casaDoLancheGetOrder(chatOpenId);
+      const msgs = chatMsgs[chatOpenId] || [];
+      const rotulo = {cliente: "Você", admin: "Casa do Lanche", entregador: "Entregador"};
+      if (chatErros[chatOpenId] === "permission-denied") {
+        box.innerHTML = `<div class="chat-empty">💬 O chat ainda não foi ativado.<br>` +
+          `Fale com a loja no WhatsApp por enquanto.</div>`;
+      } else if (!msgs.length) {
+        box.innerHTML = `<div class="chat-empty">Nenhuma mensagem ainda.<br>` +
+          `Pergunte sobre o seu pedido por aqui.</div>`;
+      } else {
+        box.innerHTML = msgs.map((m) => {
+          const hora = m.criadoEmMs
+            ? new Date(m.criadoEmMs).toLocaleTimeString("pt-BR", {hour: "2-digit", minute: "2-digit"})
+            : "";
+          return `<div class="chat-msg${m.autor === "cliente" ? " mine" : ""}">` +
+            `<span class="who">${chatEsc(m.autor === "cliente" ? "Você" : (m.nome || rotulo[m.autor] || "Mensagem"))}</span>` +
+            chatEsc(m.texto || "") +
+            (hora ? `<span class="when">${hora}</span>` : "") + `</div>`;
+        }).join("");
+      }
+      box.scrollTop = box.scrollHeight;
+      const estado = chatEstadoDe(chatOpenId);
+      const note = document.getElementById("chatNote");
+      note.classList.toggle("hidden", estado === "aberto");
+      note.textContent = estado === "leitura"
+        ? "Pedido finalizado — chat somente leitura por 24h."
+        : estado === "pagamento" ? "O chat abre depois que o Pix for confirmado."
+        : estado === "encerrado" ? "Chat encerrado." : "";
+      document.getElementById("chatInput").disabled = estado !== "aberto";
+      document.getElementById("chatSend").disabled = estado !== "aberto";
+      document.getElementById("chatTitle").textContent =
+        "💬 Chat do pedido" + (o && o.numero ? " #" + o.numero : "");
+      document.getElementById("chatSub").textContent =
+        "Cliente, loja e entregador neste pedido";
+    };
+    const openChat = (id) => {
+      if (!id) return;
+      chatOpenId = id;
+      document.getElementById("chatOverlay").classList.remove("hidden");
+      window.__casaDoLancheChatSync();
+      renderChatMsgs();
+      chatMarcarLido(id);
+      setTimeout(() => { try { document.getElementById("chatInput").focus(); } catch (e) {} }, 60);
+    };
+    const closeChat = () => {
+      if (chatOpenId) chatMarcarLido(chatOpenId);
+      chatOpenId = null;
+      document.getElementById("chatOverlay").classList.add("hidden");
+    };
+    document.getElementById("chatClose").addEventListener("click", closeChat);
+    document.getElementById("chatOverlay").addEventListener("click", (ev) => {
+      if (ev.target === document.getElementById("chatOverlay")) closeChat();
+    });
+    document.getElementById("myOrderChatBtn").addEventListener("click", (ev) => {
+      openChat(ev.currentTarget.dataset.orderId);
+    });
+    document.getElementById("chatForm").addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const o = window.__casaDoLancheGetOrder &&
+        window.__casaDoLancheGetOrder(chatOpenId);
+      const input = document.getElementById("chatInput");
+      const texto = input.value.trim().slice(0, 500);
+      if (!o || !texto || chatEstadoDe(chatOpenId) !== "aberto") return;
+      document.getElementById("chatSend").disabled = true;
+      try {
+        await addDoc(collection(db, "pedidos", chatOpenId, "mensagens"), {
+          texto, autor: "cliente", nome: String(o.nome || "Cliente").slice(0, 80),
+          criadoEm: serverTimestamp(), criadoEmMs: Date.now()
+        });
+        input.value = "";
+        fetch("/notify", {method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({evento: "chat_mensagem", pedidoId: chatOpenId,
+            numero: o.numero || "", autor: "cliente"}),
+          keepalive: true}).catch(() => {});
+      } catch (err) {
+        const note = document.getElementById("chatNote");
+        note.classList.remove("hidden");
+        note.textContent = err && err.code === "permission-denied"
+          ? "Chat ainda não ativado pela loja. Use o WhatsApp por enquanto."
+          : "Não consegui enviar agora. Confira a conexão e tente de novo.";
+      } finally {
+        document.getElementById("chatSend").disabled =
+          chatEstadoDe(chatOpenId) !== "aberto";
+      }
+    });
+    window.__casaDoLancheChatSync();
   } catch (e) {
     console.warn("Cardápio: Firebase indisponível, usando produtos embutidos.");
   }
 </script>
+
+<div class="chat-overlay hidden" id="chatOverlay" role="dialog" aria-modal="true" aria-label="Chat do pedido">
+  <div class="chat-sheet">
+    <div class="chat-head">
+      <div class="ct"><b id="chatTitle">💬 Chat do pedido</b><span id="chatSub"></span></div>
+      <button type="button" class="chat-close" id="chatClose" aria-label="Fechar chat">✕</button>
+    </div>
+    <div class="chat-msgs" id="chatMsgs"></div>
+    <div class="chat-note hidden" id="chatNote"></div>
+    <form class="chat-form" id="chatForm">
+      <input type="text" id="chatInput" maxlength="500" autocomplete="off"
+        placeholder="Escreva uma mensagem…" aria-label="Mensagem do chat" />
+      <button type="submit" id="chatSend">Enviar</button>
+    </form>
+  </div>
+</div>
 <script>
   // PWA: service worker (network-first no HTML) + botão instalar quando o navegador oferece
   if ("serviceWorker" in navigator) {

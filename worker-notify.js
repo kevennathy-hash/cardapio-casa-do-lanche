@@ -26,7 +26,8 @@ const ONESIGNAL_URL = "https://api.onesignal.com/notifications";
 const ANDROID_CHANNEL_ID = "casa_do_lanche_urgente";
 const MAX_BODY_BYTES = 1024;
 
-const EVENTOS = new Set(["pedido_novo", "pedido_pronto", "status_cliente"]);
+const EVENTOS = new Set(["pedido_novo", "pedido_pronto", "status_cliente", "chat_mensagem"]);
+const AUTORES_CHAT = new Set(["cliente", "admin", "entregador"]);
 const STATUS_CLIENTE = new Set(["aceito", "pronto", "saiu", "entregue", "recusado"]);
 const TIPOS = new Set(["entrega", "retirada"]);
 // ID de documento do Firestore (alfanumérico) — aceita também _ e -, com teto.
@@ -68,6 +69,14 @@ export function validarEvento(body) {
     status = body.status;
   }
 
+  // chat_mensagem: quem escreveu (o conteúdo da mensagem NUNCA vem aqui —
+  // o push só avisa que há mensagem nova, sem expor o texto).
+  let autor = "";
+  if (evento === "chat_mensagem") {
+    if (!AUTORES_CHAT.has(body.autor)) return { ok: false, erro: "autor_invalido" };
+    autor = body.autor;
+  }
+
   // tipo só serve para caprichar na mensagem (retirada x entrega); opcional.
   let tipo = "";
   if (body.tipo !== undefined && body.tipo !== null && body.tipo !== "") {
@@ -75,11 +84,13 @@ export function validarEvento(body) {
     tipo = body.tipo;
   }
 
-  return { ok: true, dados: { evento, pedidoId, numero, status, tipo } };
+  return { ok: true, dados: { evento, pedidoId, numero, status, tipo, autor } };
 }
 
 // Monta título, mensagem e tag de destino a partir do evento validado.
-export function montarAviso({ evento, pedidoId, numero, status, tipo }) {
+// Retorna um aviso {tagKey, tagValue, titulo, mensagem} — ou, no
+// chat_mensagem, uma LISTA de avisos (um por papel destinatário).
+export function montarAviso({ evento, pedidoId, numero, status, tipo, autor }) {
   const ref = numero ? "#" + numero : "novo";
   const refCliente = numero ? "#" + numero : "";
   const comRef = (texto) => (refCliente ? texto.replace("{ref}", " " + refCliente) : texto.replace("{ref}", ""));
@@ -111,6 +122,20 @@ export function montarAviso({ evento, pedidoId, numero, status, tipo }) {
       mensagem: comRef("Seu pedido{ref} foi pago no Pix e já caiu na loja."),
     };
   }
+  if (evento === "chat_mensagem") {
+    // Um aviso por papel destinatário: quem escreveu não recebe.
+    // Cliente é alcançado pela tag pedido_id; admin/entregador pela tag papel.
+    const quem = { cliente: "O cliente", admin: "A loja", entregador: "O entregador" }[autor] || "Alguém";
+    const titulo = "💬 Nova mensagem";
+    const mensagem = numero
+      ? `${quem} enviou uma mensagem no pedido ${ref}.`
+      : `${quem} enviou uma mensagem sobre o pedido.`;
+    const destinos = [];
+    if (autor !== "cliente") destinos.push({ tagKey: "pedido_id", tagValue: pedidoId });
+    if (autor !== "admin") destinos.push({ tagKey: "papel", tagValue: "admin" });
+    if (autor !== "entregador") destinos.push({ tagKey: "papel", tagValue: "entregador" });
+    return destinos.map((d) => ({ ...d, titulo, mensagem }));
+  }
   // status_cliente -> aparelho do cliente daquele pedido (tag pedido_id).
   const textos = {
     aceito: ["Pedido aceito", "Seu pedido{ref} foi aceito e já está sendo preparado."],
@@ -132,10 +157,11 @@ export function montarAviso({ evento, pedidoId, numero, status, tipo }) {
   return { tagKey: "pedido_id", tagValue: pedidoId, titulo, mensagem: comRef(mensagem) };
 }
 
-// Payload da API do OneSignal (filtro por tag).
-export function montarPayload(dados) {
-  const aviso = montarAviso(dados);
-  return {
+// Payloads da API do OneSignal (filtro por tag): 1 para os eventos de
+// pedido, 2 para chat_mensagem (os outros dois papéis).
+export function montarPayloads(dados) {
+  const avisos = montarAviso(dados);
+  return (Array.isArray(avisos) ? avisos : [avisos]).map((aviso) => ({
     app_id: ONESIGNAL_APP_ID,
     existing_android_channel_id: ANDROID_CHANNEL_ID,
     priority: 10,
@@ -147,8 +173,13 @@ export function montarPayload(dados) {
       pedidoId: dados.pedidoId,
       numero: dados.numero,
       ...(dados.status ? { status: dados.status } : {}),
+      ...(dados.autor ? { autor: dados.autor } : {}),
     },
-  };
+  }));
+}
+
+export function montarPayload(dados) {
+  return montarPayloads(dados)[0];
 }
 
 // ---------------------------------------------------------------------------
@@ -1481,6 +1512,150 @@ async function enviarPush(payload, env) {
   return primeira;
 }
 
+
+// ---------------------------------------------------------------------------
+// Chat temporário por pedido: mensagens vivem em
+// pedidos/{id}/mensagens. A interface só mostra o chat durante o pedido e
+// por 24h depois de finalizado; a limpeza de verdade apaga as mensagens de
+// pedidos finalizados há mais de 7 dias, no cron, usando a conta de
+// serviço (que ignora as regras). Sem o segredo FIREBASE_SERVICE_ACCOUNT_JSON
+// nada é apagado — o chat apenas some da interface.
+// ---------------------------------------------------------------------------
+
+const CHAT_LIMPEZA_APOS_MS = 7 * 24 * 60 * 60 * 1000;
+const STATUS_FINAIS = new Set(["entregue", "recusado", "cancelado"]);
+
+// Instante em que o pedido finalizou (ms), a partir dos campos gravados.
+export function finalizadoEmMs(pedido) {
+  if (!pedido || typeof pedido !== "object") return 0;
+  const paraMs = (v) => {
+    if (v instanceof Date) return v.getTime();
+    if (typeof v === "number" && Number.isFinite(v)) return v;
+    return 0;
+  };
+  const historico = Array.isArray(pedido.historico) ? pedido.historico : [];
+  const ultimo = historico.length ? paraMs(historico[historico.length - 1]?.em) : 0;
+  return (
+    paraMs(pedido.entregueEm) ||
+    paraMs(pedido.recusadoEm) ||
+    ultimo ||
+    paraMs(pedido.atualizadoEm) ||
+    paraMs(pedido.criadoEmMs) ||
+    0
+  );
+}
+
+// Decide se as mensagens deste pedido já podem ser apagadas. Pura/testável.
+export function decidirLimpezaChat(pedido, agoraMs = Date.now()) {
+  if (!pedido || !STATUS_FINAIS.has(pedido.status)) return false;
+  const fim = finalizadoEmMs(pedido);
+  return fim > 0 && agoraMs - fim > CHAT_LIMPEZA_APOS_MS;
+}
+
+async function consultarPedidosFinalizados(env) {
+  const token = await obterTokenFirestore(env);
+  let resp;
+  try {
+    resp = await fetch(`${FIRESTORE_DOCUMENTS_URL}:runQuery`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json; charset=utf-8",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        structuredQuery: {
+          from: [{ collectionId: "pedidos" }],
+          where: {
+            fieldFilter: {
+              field: { fieldPath: "status" },
+              op: "IN",
+              value: {
+                arrayValue: {
+                  values: [...STATUS_FINAIS].map((s) => ({ stringValue: s })),
+                },
+              },
+            },
+          },
+          limit: 50,
+        },
+      }),
+    });
+  } catch {
+    throw erroComCodigo("firestore_indisponivel", 502);
+  }
+  if (!resp.ok) throw erroComCodigo("firestore_indisponivel", 502);
+  const linhas = await resp.json().catch(() => []);
+  if (!Array.isArray(linhas)) return [];
+  return linhas
+    .map((linha) => parseDocumentoFirestore(linha && linha.document))
+    .filter((doc) => doc && doc.id)
+    .map((doc) => ({ id: doc.id, dados: doc.dados }));
+}
+
+// Apaga as mensagens de um pedido (até 200 por ciclo; o resto vai no
+// próximo). Retorna quantas foram apagadas.
+async function apagarMensagensDoPedido(pedidoId, env) {
+  const token = await obterTokenFirestore(env);
+  const base = `${urlPedidoFirestore(pedidoId)}/mensagens`;
+  let resp;
+  try {
+    resp = await fetch(`${base}?pageSize=200`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+  } catch {
+    throw erroComCodigo("firestore_indisponivel", 502);
+  }
+  if (resp.status === 404) return 0;
+  if (!resp.ok) throw erroComCodigo("firestore_indisponivel", 502);
+  const dados = await resp.json().catch(() => ({}));
+  const docs = Array.isArray(dados.documents) ? dados.documents : [];
+  let apagadas = 0;
+  for (const doc of docs) {
+    const nome = doc && typeof doc.name === "string" ? doc.name : "";
+    const msgId = nome ? nome.split("/").pop() : "";
+    if (!msgId) continue;
+    try {
+      const del = await fetch(`${base}/${encodeURIComponent(msgId)}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (del.ok || del.status === 404) apagadas++;
+    } catch {
+      // Falha numa mensagem não impede as outras; próximo ciclo tenta de novo.
+    }
+  }
+  return apagadas;
+}
+
+// Cron (1x por hora basta): apaga mensagens de pedidos finalizados há
+// mais de 7 dias. Sem conta de serviço, pula sem quebrar nada.
+export async function limparChatsAntigos(env, agoraMs = Date.now()) {
+  if (!parseContaServico(env)) return { verificados: 0, pedidosLimpos: 0, mensagensApagadas: 0 };
+  let pedidos;
+  try {
+    pedidos = await consultarPedidosFinalizados(env);
+  } catch (erro) {
+    console.log("chat cron: consulta de pedidos falhou:", erro && erro.codigo);
+    return { verificados: 0, pedidosLimpos: 0, mensagensApagadas: 0 };
+  }
+  let pedidosLimpos = 0;
+  let mensagensApagadas = 0;
+  for (const { id, dados } of pedidos) {
+    if (pedidosLimpos >= 10) break; // teto por ciclo; o resto vai no próximo
+    if (!decidirLimpezaChat(dados, agoraMs)) continue;
+    try {
+      const n = await apagarMensagensDoPedido(id, env);
+      if (n > 0) {
+        pedidosLimpos++;
+        mensagensApagadas += n;
+      }
+    } catch (erro) {
+      console.log(`chat cron: erro no pedido ${id}:`, erro && erro.codigo);
+    }
+  }
+  return { verificados: pedidos.length, pedidosLimpos, mensagensApagadas };
+}
+
 // Lê a config da loja. Documento ausente (404) -> padrões; erro de rede/
 // servidor -> null (não envia nada neste ciclo, tenta no próximo).
 async function lerConfigLoja() {
@@ -1526,7 +1701,21 @@ async function handleScheduled(event, env) {
   } catch (erro) {
     console.log("pix cron: erro inesperado:", erro && erro.message);
   }
+  // Limpeza do chat temporário: 1x por hora (primeiro ciclo da hora).
+  try {
+    if (agoraMs % (60 * 60 * 1000) < 5 * 60 * 1000) {
+      const limpeza = await limparChatsAntigos(env, agoraMs);
+      if (limpeza.mensagensApagadas)
+        console.log(
+          `chat cron: ${limpeza.mensagensApagadas} mensagem(ns) apagada(s) de ${limpeza.pedidosLimpos} pedido(s)`
+        );
+    }
+  } catch (erro) {
+    console.log("chat cron: erro inesperado:", erro && erro.message);
+  }
 }
+
+const ultimoPushChat = new Map();
 
 async function handleNotify(request, env) {
   if (request.method !== "POST")
@@ -1555,17 +1744,37 @@ async function handleNotify(request, env) {
   const validacao = validarEvento(body);
   if (!validacao.ok) return jsonResponse({ ok: false, erro: validacao.erro }, 400);
 
+  // Chat: no máximo 1 aviso a cada 10s por pedido+autor neste isolate
+  // (conversa rápida não vira enxurrada de push; o /notify não tem auth,
+  // então isso também freia abuso simples).
+  if (validacao.dados.evento === "chat_mensagem") {
+    const chave = validacao.dados.pedidoId + "|" + validacao.dados.autor;
+    const agora = Date.now();
+    if (agora - (ultimoPushChat.get(chave) || 0) < 10000)
+      return jsonResponse({ ok: true, evento: "chat_mensagem", limitado: true }, 200);
+    ultimoPushChat.set(chave, agora);
+    if (ultimoPushChat.size > 500) ultimoPushChat.clear();
+  }
+
   // Sem o segredo cadastrado no Cloudflare: push desligado, site intacto.
-  const envio = await enviarPush(montarPayload(validacao.dados), env);
-  if (!envio.ok) {
-    const status = envio.erro === "push_nao_configurado" ? 503 : 502;
+  const envios = [];
+  for (const payload of montarPayloads(validacao.dados))
+    envios.push(await enviarPush(payload, env));
+  const ok = envios.filter((e) => e.ok);
+  if (!ok.length) {
+    const primeiro = envios[0] || { erro: "onesignal_indisponivel" };
+    const status = primeiro.erro === "push_nao_configurado" ? 503 : 502;
     return jsonResponse(
-      { ok: false, erro: envio.erro, ...(envio.status ? { status: envio.status } : {}) },
+      { ok: false, erro: primeiro.erro, ...(primeiro.status ? { status: primeiro.status } : {}) },
       status
     );
   }
   return jsonResponse(
-    { ok: true, evento: validacao.dados.evento, recipients: envio.recipients },
+    {
+      ok: true,
+      evento: validacao.dados.evento,
+      recipients: ok.reduce((soma, e) => soma + (Number(e.recipients) || 0), 0),
+    },
     200
   );
 }
