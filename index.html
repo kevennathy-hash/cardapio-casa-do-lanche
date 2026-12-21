@@ -1751,8 +1751,8 @@
   // Lê os produtos do Firestore em tempo real. Se falhar ou estiver vazio,
   // o cardápio embutido acima continua valendo (fallback).
   try {
-    const { initializeApp } = await import("https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js");
-    const { initializeFirestore, collection, doc, addDoc, onSnapshot, serverTimestamp, enableNetwork } = await import("https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js");
+    const { initializeApp, getApps } = await import("https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js");
+    const { initializeFirestore, getFirestore, collection, doc, addDoc, onSnapshot, serverTimestamp, enableNetwork } = await import("https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js");
     const firebaseConfig = {
       apiKey: "AIzaSyDOVyVu9YqyAEolhgUUAP7AypGFvhDKOBQ",
       authDomain: "gen-lang-client-0007053652.firebaseapp.com",
@@ -1761,20 +1761,40 @@
       messagingSenderId: "630032462516",
       appId: "1:630032462516:web:5cbeff9c7f512468e6dde1"
     };
-    const app = initializeApp(firebaseConfig);
-    const db = initializeFirestore(app, {experimentalAutoDetectLongPolling: true}, "ai-studio-44c20e01-5845-4ebe-9b23-879498db07e2");
+    // Inicialização única (módulo pode rodar de novo no WebView restaurado).
+    const app = getApps().length ? getApps()[0] : initializeApp(firebaseConfig);
+    let db;
+    try {
+      db = initializeFirestore(app, {experimentalAutoDetectLongPolling: true}, "ai-studio-44c20e01-5845-4ebe-9b23-879498db07e2");
+    } catch (e) { db = getFirestore(app, "ai-studio-44c20e01-5845-4ebe-9b23-879498db07e2"); }
     // Ao voltar para o app (Android suspende o WebView em segundo plano), reconecta já.
-    const wake = () => { if (!document.hidden) enableNetwork(db).catch(()=>{}); };
+    let lastWake = 0;
+    const wake = () => {
+      const now = Date.now();
+      if (document.hidden || now - lastWake < 5000) return;
+      lastWake = now;
+      enableNetwork(db).catch(()=>{});
+    };
     document.addEventListener("visibilitychange", wake);
     window.addEventListener("online", wake);
     window.addEventListener("focus", wake);
-    onSnapshot(collection(db, "cardapio_produtos"), (snap) => {
-      const list = snap.docs.map(d => ({ id: d.id, ...d.data() }))
-        .sort((a,b) => (a.order ?? 999) - (b.order ?? 999));
-      if (list.length && window.__casaDoLancheSetProducts) {
-        window.__casaDoLancheSetProducts(list);
-      }
-    }, (err) => { console.warn("Cardápio: usando produtos embutidos.", err && err.code); });
+    let unsubProducts = null, productsRetry = null;
+    const subscribeProducts = () => {
+      if (unsubProducts) return;
+      unsubProducts = onSnapshot(collection(db, "cardapio_produtos"), (snap) => {
+        const list = snap.docs.map(d => ({ id: d.id, ...d.data() }))
+          .sort((a,b) => (a.order ?? 999) - (b.order ?? 999));
+        if (list.length && window.__casaDoLancheSetProducts) {
+          window.__casaDoLancheSetProducts(list);
+        }
+      }, (err) => {
+        console.warn("Cardápio: reconectando produtos.", err && err.code);
+        if (unsubProducts) { try { unsubProducts(); } catch(e) {} unsubProducts = null; }
+        if (!productsRetry)
+          productsRetry = setTimeout(() => { productsRetry = null; subscribeProducts(); }, 3000);
+      });
+    };
+    subscribeProducts();
     // Pedidos: cria na coleção "pedidos" e acompanha o status em tempo real.
     window.__casaDoLancheCreateOrder = async (order) => {
       const numero = "CL-" + Math.floor(100000 + Math.random() * 900000);

@@ -278,10 +278,10 @@
 </nav>
 
 <script type="module">
-import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
+import { initializeApp, getApps } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
 import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged }
   from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
-import { initializeFirestore, collection, doc, updateDoc, onSnapshot,
+import { initializeFirestore, getFirestore, collection, doc, updateDoc, onSnapshot,
   serverTimestamp, arrayUnion, enableNetwork }
   from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 
@@ -293,10 +293,27 @@ const firebaseConfig = {
   messagingSenderId: "630032462516",
   appId: "1:630032462516:web:5cbeff9c7f512468e6dde1"
 };
-const app = initializeApp(firebaseConfig);
+// Inicialização única: se o módulo rodar de novo (WebView restaurado/cache),
+// reaproveita app/Firestore existentes — initializeFirestore 2x gera
+// erro "already-exists"/"already started" e mata os listeners.
+const app = getApps().length ? getApps()[0] : initializeApp(firebaseConfig);
 const auth = getAuth(app);
-const db = initializeFirestore(app, {experimentalAutoDetectLongPolling: true}, "ai-studio-44c20e01-5845-4ebe-9b23-879498db07e2");
-const wake = () => { if (!document.hidden) enableNetwork(db).catch(()=>{}); };
+let db;
+try {
+  db = initializeFirestore(app, {experimentalAutoDetectLongPolling: true}, "ai-studio-44c20e01-5845-4ebe-9b23-879498db07e2");
+} catch (e) { db = getFirestore(app, "ai-studio-44c20e01-5845-4ebe-9b23-879498db07e2"); }
+let lastWake = 0;
+const wake = () => {
+  const now = Date.now();
+  if (document.hidden || now - lastWake < 5000) return;
+  lastWake = now;
+  enableNetwork(db).catch(()=>{});
+};
+// Erro de leitura: só é regra quando permission-denied; o resto é conexão
+// (already-exists/unavailable) e se resolve reconectando o listener.
+const readErrText = (err, oque) => err && err.code === "permission-denied"
+  ? "Sem permissão para ler " + oque + ". Confira as regras do Firestore."
+  : "Conexão instável ao ler " + oque + " (" + (err && err.code) + "). Reconectando automaticamente…";
 document.addEventListener("visibilitychange", wake);
 window.addEventListener("online", wake);
 window.addEventListener("focus", wake);
@@ -361,7 +378,12 @@ onAuthStateChanged(auth, user => {
   $("driverArea").classList.toggle("hidden", !user);
   $("tabBar").classList.toggle("hidden", !user);
   if (user) { pushIdentify(user.email); showTab("entregas"); }
-  if (user && !unsub) {
+  if (user && !unsub) subscribeOrders();
+  if (!user && unsub) { unsub(); unsub = null; knownReady = null; }
+});
+let ordersRetry = null;
+function subscribeOrders(){
+  if (unsub) return;
     unsub = onSnapshot(collection(db, "pedidos"), {includeMetadataChanges: true}, snap => {
       const ts = o => o.criadoEmMs || (o.criadoEm?.toMillis ? o.criadoEm.toMillis() : 0);
       orders = snap.docs.map(d => ({id:d.id, ...d.data()}))
@@ -380,12 +402,12 @@ onAuthStateChanged(auth, user => {
       knownReady = new Set(ready.map(o => o.id));
       render();
     }, err => {
-      $("readyStatus").textContent = "Não foi possível ler os pedidos (" + err.code +
-        "). Confira se a regra da coleção pedidos foi publicada com o seu e-mail de entregador.";
+      $("readyStatus").textContent = readErrText(err, "pedidos");
+      if (unsub) { try { unsub(); } catch(e) {} unsub = null; }
+      if (err.code !== "permission-denied" && !ordersRetry)
+        ordersRetry = setTimeout(() => { ordersRetry = null; subscribeOrders(); }, 3000);
     });
-  }
-  if (!user && unsub) { unsub(); unsub = null; knownReady = null; }
-});
+}
 
 $("loginForm").addEventListener("submit", async e => {
   e.preventDefault();
