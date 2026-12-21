@@ -383,3 +383,27 @@ então já nasce com importância alta. Se mesmo assim não descer, confira em
 Configurações do Android → Apps → Casa do Lanche → Notificações: o canal
 "Pedidos e avisos urgentes" precisa estar ligado, com som, e o modo Não
 perturbe desligado.
+
+## Aviso de atualização dos APKs
+
+Quem usa o APK fica sabendo de versão nova dentro do próprio app: cada
+página lê a versão instalada do user-agent (`CasaDoLancheApp/x.y`,
+`CasaDoLancheAdminApp/x.y`, `CasaDoLancheEntregadorApp/x.y`, gravado no
+APK) e compara com o arquivo `versoes.json` na raiz do site. Se houver
+versão maior, aparece uma faixa discreta "Nova versão disponível —
+Atualizar" que baixa o APK certo; dá para dispensar por 3 dias. No
+navegador comum o aviso não aparece (lá já existe o botão de baixar o
+app). Quase tudo atualiza sozinho sem APK novo, porque o app abre o
+site; APK novo só é preciso ao mudar ícone, nome ou notificações.
+
+**Para publicar uma versão nova de um APK:**
+
+1. Gere o APK com `versionName`/`versionCode` maiores e o user-agent
+   atualizado com a nova versão (ex.: `CasaDoLancheApp/1.6`).
+2. Substitua o arquivo na raiz do repositório (`CasaDoLanche.apk`,
+   `CasaDoLancheAdmin.apk` ou `CasaDoLancheEntregador.apk`).
+3. Atualize a versão correspondente no `versoes.json` e publique.
+
+A ordem importa: primeiro o APK novo no ar, depois o bump no
+`versoes.json` — senão o aviso aponta para o APK antigo. Versões
+vigentes: cliente 1.5, Admin 1.4, entregador 1.4.

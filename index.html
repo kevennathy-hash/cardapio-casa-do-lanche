@@ -3264,5 +3264,67 @@
     });
   })();
 </script>
+
+<script>
+  /* ----- aviso de nova versão do APK -----
+     Só dentro do APK (user-agent CasaDoLanche*App/x.y). Compara com
+     /versoes.json; se houver versão maior, mostra faixa discreta com
+     botão de atualizar. Dispensável por 3 dias (localStorage).
+     No navegador comum não aparece (lá já existe o botão baixar app). */
+  (function(){
+    var m = navigator.userAgent.match(/CasaDoLancheApp\/([0-9]+(?:\.[0-9]+)*)/);
+    if (!m) return;
+    var instalada = m[1];
+    function cmp(a, b){
+      var pa = a.split("."), pb = b.split(".");
+      for (var i = 0; i < Math.max(pa.length, pb.length); i++){
+        var d = (parseInt(pa[i] || "0", 10) || 0) - (parseInt(pb[i] || "0", 10) || 0);
+        if (d) return d;
+      }
+      return 0;
+    }
+    function mostrar(nova, download){
+      var chave = "casaAtualizacaoDispensada_cliente" + "_" + nova;
+      try {
+        var quando = parseInt(localStorage.getItem(chave) || "0", 10);
+        if (quando && Date.now() - quando < 3 * 24 * 60 * 60 * 1000) return;
+      } catch(e) {}
+      var faixa = document.createElement("div");
+      faixa.setAttribute("role", "status");
+      faixa.style.cssText = "position:fixed;left:12px;right:12px;bottom:calc(88px + env(safe-area-inset-bottom,0px));z-index:300;background:#1c1c1c;color:#fff;border-radius:16px;padding:12px 14px;display:flex;align-items:center;gap:10px;box-shadow:0 8px 24px rgba(0,0,0,.35);font-family:inherit";
+      var texto = document.createElement("div");
+      texto.style.cssText = "flex:1;font-size:.92rem;line-height:1.3";
+      texto.innerHTML = "<strong>Nova versão disponível</strong><br><span style=\"opacity:.8\">v" + nova + " · você está na v" + instalada + "</span>";
+      var btn = document.createElement("a");
+      btn.href = download;
+      btn.setAttribute("download", "");
+      btn.textContent = "Atualizar";
+      btn.style.cssText = "background:#fec200;color:#1c1c1c;font-weight:700;text-decoration:none;border-radius:999px;padding:10px 16px;white-space:nowrap";
+      var fechar = document.createElement("button");
+      fechar.type = "button";
+      fechar.setAttribute("aria-label", "Dispensar aviso de atualização");
+      fechar.textContent = "✕";
+      fechar.style.cssText = "background:none;border:none;color:#fff;opacity:.7;font-size:1rem;padding:6px;cursor:pointer";
+      fechar.addEventListener("click", function(){
+        try { localStorage.setItem(chave, String(Date.now())); } catch(e) {}
+        faixa.remove();
+      });
+      faixa.appendChild(texto); faixa.appendChild(btn); faixa.appendChild(fechar);
+      document.body.appendChild(faixa);
+    }
+    function checar(){
+      fetch("/versoes.json?t=" + Date.now(), { cache: "no-store" })
+        .then(function(r){ return r.ok ? r.json() : null; })
+        .then(function(v){
+          var info = v && v["cliente"];
+          if (info && info.versao && info.download && cmp(String(info.versao), instalada) > 0)
+            mostrar(String(info.versao), String(info.download));
+        })
+        .catch(function(){});
+    }
+    if (document.readyState === "complete") setTimeout(checar, 1500);
+    else window.addEventListener("load", function(){ setTimeout(checar, 1500); });
+  })();
+</script>
 </body>
 </html>
