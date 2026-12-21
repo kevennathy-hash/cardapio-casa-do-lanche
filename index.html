@@ -1250,8 +1250,7 @@
       if(metas.length === 1) openOrderDetail(metas[0].id, false);
       else { orderView = "list"; renderOrdersList(); }
       watchAllOrders();
-      var recentActive = mostRecentActiveOrderId();
-      if(recentActive) pushTagPedido(recentActive);
+      metas.slice().reverse().forEach(function(m){ pushTagPedido(m.id); });
     } else if(name === "dados"){
       applyProfile();
       $("profileMsg").classList.remove("on");
@@ -2124,9 +2123,8 @@
       o = ordersData[o.id];
       upsertOrderMeta(o.id, {numero:o.numero, status:o.status, total:o.total,
         tipo:o.tipo, pagamento:o.pagamento, criadoEmMs:o.criadoEmMs}, false);
-      // Push só do pedido em andamento mais recente (tag única do OneSignal).
-      if(o.id === mostRecentActiveOrderId() && isActiveStatus(o.status))
-        pushTagPedido(o.id);
+      // Push de cada pedido em andamento (tag pedido_<id> por pedido).
+      if(isActiveStatus(o.status)) pushTagPedido(o.id);
     }
     renderOrdersList();
     // Atualização de outro pedido não rouba o detalhe aberto.
@@ -2277,8 +2275,13 @@
   function pushTagPedido(id){
     try {
       if(id && typeof window.AndroidPush !== "undefined" && window.AndroidPush &&
-         typeof window.AndroidPush.setTag === "function")
+         typeof window.AndroidPush.setTag === "function"){
+        window.AndroidPush.setTag("papel", "cliente");
         window.AndroidPush.setTag("pedido_id", String(id));
+        // Tag por pedido: com vários pedidos em andamento, cada um recebe
+        // seu push (a tag única pedido_id só apontava o mais recente).
+        window.AndroidPush.setTag("pedido_" + String(id), "1");
+      }
     } catch(e) {}
   }
   function notifyPush(payload){

@@ -671,8 +671,15 @@ function pushIdentify(email){
     if(typeof window.AndroidPush !== "undefined" && window.AndroidPush){
       if(email && typeof window.AndroidPush.setExternalId === "function")
         window.AndroidPush.setExternalId(String(email));
-      if(typeof window.AndroidPush.setTag === "function")
+      if(typeof window.AndroidPush.setTag === "function"){
         window.AndroidPush.setTag("papel", "admin");
+        // O login do OneSignal é assíncrono e descarta tags do usuário
+        // anônimo ao trocar para o external_id: re-registra o papel
+        // depois que ele assenta, senão o push some (recipients 0).
+        [3000, 10000].forEach(function(ms){ setTimeout(function(){
+          try { window.AndroidPush.setTag("papel", "admin"); } catch(e) {}
+        }, ms); });
+      }
     }
   } catch(e) {}
 }

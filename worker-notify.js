@@ -185,7 +185,13 @@ export function montarPayloads(dados) {
     app_id: ONESIGNAL_APP_ID,
     existing_android_channel_id: ANDROID_CHANNEL_ID,
     priority: 10,
-    filters: [{ field: "tag", key: aviso.tagKey, relation: "=", value: aviso.tagValue }],
+    // Cliente: tag única pedido_id (legado) OU tag por pedido
+    // pedido_<id>=1 (vários pedidos em andamento no mesmo aparelho).
+    filters: aviso.tagKey === "pedido_id"
+      ? [{ field: "tag", key: "pedido_id", relation: "=", value: aviso.tagValue },
+         { operator: "OR" },
+         { field: "tag", key: "pedido_" + aviso.tagValue, relation: "=", value: "1" }]
+      : [{ field: "tag", key: aviso.tagKey, relation: "=", value: aviso.tagValue }],
     headings: { en: aviso.titulo, pt: aviso.titulo },
     contents: { en: aviso.mensagem, pt: aviso.mensagem },
     data: {
