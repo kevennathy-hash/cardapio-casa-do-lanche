@@ -584,7 +584,14 @@
   .greeting{background:linear-gradient(120deg,#ffd21f,#ffc400);border-radius:28px;padding:22px;
     display:flex;gap:16px;align-items:center;box-shadow:0 14px 28px rgba(255,196,0,.4);margin-bottom:16px}
   .greeting .avatar{flex:none;width:72px;height:72px;border-radius:50%;background:#fff;
-    display:grid;place-items:center;font-size:2rem}
+    display:grid;place-items:center;font-size:2rem;overflow:hidden}
+  .greeting .avatar img{width:100%;height:100%;object-fit:cover;display:block}
+  .photo-actions{display:flex;gap:10px;flex-wrap:wrap}
+  .photo-actions .photo-btn{flex:1 1 150px;text-align:center;margin:0;border:1.5px solid var(--line);
+    border-radius:16px;background:#fff;font-weight:800;padding:14px;cursor:pointer}
+  .photo-actions .photo-remove{flex:1 1 150px;border:1.5px solid var(--line);border-radius:16px;
+    background:transparent;color:#b91c1c;font-weight:800;padding:14px;cursor:pointer}
+  .photo-hint{color:var(--muted);font-size:.9rem;line-height:1.45;margin-top:8px}
   .greeting b{font-size:1.6rem;display:block;letter-spacing:-.02em}
   .greeting span{color:#5c4a00;font-weight:600}
   .profile form{background:#fff;border-radius:28px;box-shadow:var(--shadow);padding:22px}
@@ -1029,7 +1036,7 @@
     <h2 id="profileTitle">Meus dados</h2>
   </div>
   <p class="hint2">Suas informações para entrega rápida. Salve nome e endereço para o pedido já vir preenchido.</p>
-  <div class="greeting"><span class="avatar" aria-hidden="true">👤</span>
+  <div class="greeting"><span class="avatar" id="profileAvatar" aria-hidden="true">👤</span>
     <div><b id="profileGreeting">Olá!</b><span>Bom ter você aqui! 👋</span></div></div>
   <form id="profileForm" novalidate>
     <div class="field">
@@ -1040,11 +1047,22 @@
       <label for="profAddr">Endereço de entrega</label>
       <input type="text" id="profAddr" name="endereco" autocomplete="street-address" placeholder="Rua, número e referência" />
     </div>
+    <div class="field">
+      <label>Foto de perfil (opcional)</label>
+      <div class="photo-actions">
+        <label class="photo-btn" for="profPhotoInput">📷 Escolher foto</label>
+        <button type="button" class="photo-remove hidden" id="profPhotoRemove">Remover foto</button>
+      </div>
+      <input type="file" id="profPhotoInput" accept="image/*" class="hidden" />
+      <div class="photo-hint">Ajuda a loja e o entregador a te identificar. A foto é
+        comprimida no aparelho e vai junto do pedido.</div>
+    </div>
     <div class="gps-status hidden" id="profGpsStatus" role="status"></div>
     <div class="saved-msg" id="profileMsg" role="status" aria-live="polite"></div>
     <button type="submit" class="save">Salvar meus dados</button>
     <button type="button" class="erase" id="profileErase">Apagar dados salvos</button>
-    <div class="privacy-note">🛡️ Seus dados ficam salvos só neste aparelho.</div>
+    <div class="privacy-note">🛡️ Nome, endereço e foto ficam salvos só neste aparelho.
+      A foto só é enviada junto do pedido, para a loja te identificar.</div>
   </form>
 </section>
 
@@ -1781,21 +1799,74 @@
       ? {lat:Number(g.lat), lng:Number(g.lng),
          acc:isFinite(g.acc) ? Math.round(Number(g.acc)) : null} : null;
   }
+  // Foto de perfil: JPEG pequeno (128x128, teto ~40KB em base64) guardado
+  // no aparelho e enviado no documento do pedido p/ a loja identificar.
+  var profilePhoto = null;
+  function validPhoto(v){
+    return (typeof v === "string" && v.length <= 40960 &&
+      /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(v)) ? v : null;
+  }
   function loadProfile(){
     try {
       var raw = window.localStorage.getItem(PROFILE_KEY);
       var data = raw ? JSON.parse(raw) : null;
       if(data && typeof data === "object")
-        return { name: data.name || "", addr: data.addr || "", gps: validGps(data.gps) };
+        return { name: data.name || "", addr: data.addr || "",
+                 gps: validGps(data.gps), photo: validPhoto(data.photo) };
     } catch(e) {}
-    return { name: "", addr: "", gps: null };
+    return { name: "", addr: "", gps: null, photo: null };
   }
   function storeProfile(name, addr, gps){
     try {
-      if(!name && !addr && !gps) window.localStorage.removeItem(PROFILE_KEY);
+      if(!name && !addr && !gps && !profilePhoto)
+        window.localStorage.removeItem(PROFILE_KEY);
       else window.localStorage.setItem(PROFILE_KEY,
-        JSON.stringify({ name: name, addr: addr, gps: validGps(gps) }));
+        JSON.stringify({ name: name, addr: addr, gps: validGps(gps),
+                         photo: profilePhoto }));
     } catch(e) {}
+  }
+  function renderProfilePhoto(){
+    var av = $("profileAvatar");
+    if(av){
+      if(profilePhoto){
+        av.innerHTML = "";
+        var img = document.createElement("img");
+        img.src = profilePhoto; img.alt = "";
+        av.appendChild(img);
+      } else av.textContent = "👤";
+    }
+    var rm = $("profPhotoRemove");
+    if(rm) rm.classList.toggle("hidden", !profilePhoto);
+  }
+  // Comprime no aparelho: recorte quadrado central, 128x128 JPEG,
+  // baixando qualidade/tamanho até caber no teto de ~40KB base64.
+  function compressPhoto(file){
+    var load = function(){
+      if(window.createImageBitmap)
+        return createImageBitmap(file, {imageOrientation:"from-image"})
+          .catch(function(){ return createImageBitmap(file); });
+      return new Promise(function(res, rej){
+        var url = URL.createObjectURL(file), img = new Image();
+        img.onload = function(){ URL.revokeObjectURL(url); res(img); };
+        img.onerror = function(){ URL.revokeObjectURL(url); rej(new Error("img")); };
+        img.src = url;
+      });
+    };
+    return load().then(function(src){
+      var w = src.width, h = src.height, side = Math.min(w, h);
+      var sx = (w - side) / 2, sy = (h - side) / 2;
+      var sizes = [128, 112, 96, 80], quals = [0.72, 0.6, 0.48, 0.36];
+      for(var i = 0; i < sizes.length; i++){
+        var c = document.createElement("canvas");
+        c.width = c.height = sizes[i];
+        c.getContext("2d").drawImage(src, sx, sy, side, side, 0, 0, sizes[i], sizes[i]);
+        for(var j = 0; j < quals.length; j++){
+          var out = c.toDataURL("image/jpeg", quals[j]);
+          if(out.length <= 40960) return out;
+        }
+      }
+      return null;
+    });
   }
   /* ----- localização GPS do cliente (opcional; ajuda o entregador) ----- */
   var gpsLocation = null;
@@ -1857,6 +1928,8 @@
     var g = $("profileGreeting");
     if(g) g.textContent = p.name ? ("Olá, " + p.name.split(" ")[0]) : "Olá!";
     gpsLocation = p.gps || null;
+    profilePhoto = p.photo || null;
+    renderProfilePhoto();
     renderGpsStatus();
   }
   function openProfile(){ showTab("dados"); }
@@ -1878,6 +1951,8 @@
   });
   $("profileErase").addEventListener("click", function(){
     gpsLocation = null;
+    profilePhoto = null;
+    renderProfilePhoto();
     storeProfile("", "", null);
     renderGpsStatus();
     $("profName").value = ""; $("profAddr").value = "";
@@ -1885,6 +1960,31 @@
     $("custName").value = ""; $("custAddr").value = "";
     var msg = $("profileMsg");
     msg.textContent = "Dados apagados deste aparelho.";
+    msg.classList.add("on");
+  });
+  $("profPhotoInput").addEventListener("change", function(e){
+    var file = e.target.files && e.target.files[0];
+    e.target.value = "";
+    if(!file) return;
+    var msg = $("profileMsg");
+    compressPhoto(file).then(function(dataUrl){
+      if(!dataUrl) throw new Error("grande");
+      profilePhoto = dataUrl;
+      renderProfilePhoto();
+      storeProfile($("profName").value.trim(), $("profAddr").value.trim(), gpsLocation);
+      msg.textContent = "Foto de perfil salva neste aparelho. Ela vai junto do pedido.";
+      msg.classList.add("on");
+    }).catch(function(){
+      msg.textContent = "Não consegui usar essa foto. Tente outra imagem.";
+      msg.classList.add("on");
+    });
+  });
+  $("profPhotoRemove").addEventListener("click", function(){
+    profilePhoto = null;
+    renderProfilePhoto();
+    storeProfile($("profName").value.trim(), $("profAddr").value.trim(), gpsLocation);
+    var msg = $("profileMsg");
+    msg.textContent = "Foto de perfil removida.";
     msg.classList.add("on");
   });
   applyProfile();
@@ -2438,6 +2538,8 @@
       status: isPix ? "aguardando_pagamento" : "aguardando"
     };
     if(isPix) order.emailCliente = d.email;
+    var fotoPedido = validPhoto(profilePhoto);
+    if(fotoPedido) order.fotoCliente = fotoPedido;
     if(d.isDelivery && d.gps){
       order.latitude = d.gps.lat;
       order.longitude = d.gps.lng;

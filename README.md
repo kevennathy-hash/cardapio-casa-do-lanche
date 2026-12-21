@@ -39,6 +39,15 @@ pedido, um por um) → `entregue`. Admin pode recusar (`recusado`) com motivo
 opcional, que o cliente vê. Tudo em tempo real (`onSnapshot`) nos três
 painéis/APKs. Notificações push via OneSignal: ver a seção abaixo.
 
+**Foto de perfil do cliente (opcional):** em Meus dados o cliente escolhe uma
+foto; o app comprime no aparelho (recorte quadrado 128×128, JPEG, teto de
+~40KB em base64) e guarda só no `localStorage`. Ao finalizar, a foto vai no
+campo `fotoCliente` do documento do pedido — Admin e entregador mostram a foto
+redonda no cartão do pedido e no chat; sem foto, aparece a inicial do nome.
+A regra de `create` em `pedidos` só valida os campos obrigatórios, então o
+campo extra é aceito sem mudar regra. Custo: ~10–30KB por pedido, longe do
+limite de 1MB do documento.
+
 ## Primeiro acesso ao Admin (uma única vez — já feito; referência)
 
 1. Abra o **Firebase Console** → projeto `gen-lang-client-0007053652`.

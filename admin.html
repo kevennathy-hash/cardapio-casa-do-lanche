@@ -171,7 +171,9 @@
   .status-badge.recusado{background:#ffe3e3;color:#c81e1e}
   .order-customer{display:flex;gap:14px;align-items:flex-start;margin-bottom:14px}
   .order-customer .avatar{flex:none;width:56px;height:56px;border-radius:50%;background:var(--yellow);
-    display:grid;place-items:center;font-size:1.5rem}
+    display:grid;place-items:center;font-size:1.5rem;font-weight:900;overflow:hidden}
+  .order-customer .avatar img{width:100%;height:100%;object-fit:cover;display:block}
+  .chat-head .chat-avatar{flex:none;width:48px;height:48px;border-radius:50%;object-fit:cover}
   .order-customer .cname{font-weight:900;font-size:1.2rem}
   .order-meta{font-size:.98rem}
   .order-items{background:#fff8ea;border-radius:18px;padding:8px 16px;margin:12px 0}
@@ -496,6 +498,7 @@
 <div class="chat-overlay hidden" id="chatOverlay" role="dialog" aria-modal="true" aria-label="Chat do pedido">
   <div class="chat-sheet">
     <div class="chat-head">
+      <img class="chat-avatar hidden" id="chatAvatar" alt="" />
       <div class="ct"><b id="chatTitle">💬 Chat do pedido</b><span id="chatSub"></span></div>
       <button type="button" class="chat-close" id="chatClose" aria-label="Fechar chat">✕</button>
     </div>
@@ -595,6 +598,21 @@ function showMsg(text, ok=true){
 }
 const esc = s => String(s ?? "").replace(/[&<>"']/g,
   c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+// Foto do cliente (opcional, vem no pedido): só aceita imagem base64
+// pequena; sem foto, mostra a inicial do nome.
+const fotoClienteValida = o => {
+  const v = o && o.fotoCliente;
+  return (typeof v === "string" && v.length <= 61440 &&
+    /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(v)) ? v : null;
+};
+const avatarClienteHtml = o => {
+  const foto = fotoClienteValida(o);
+  if (foto) return `<span class="avatar"><img src="${foto}" alt="" /></span>`;
+  const inicial = String((o && o.nome) || "C").trim().charAt(0).toUpperCase() || "C";
+  return `<span class="avatar">${esc(inicial)}</span>`;
+};
+const fotoSig = o => o && o.fotoCliente ? o.fotoCliente.length + ":" + o.fotoCliente.slice(-16) : "";
+
 
 const SEED = [
   {id:"cachorro-quente", cat:"lanches", name:"Cachorro-quente", desc:"O clássico da lanchonete.", price:1300, flavors:[], order:1},
@@ -794,6 +812,9 @@ function openChat(id){
   const o = chatPedidoAtual();
   $("chatTitle").textContent = "💬 Chat do pedido" + (o && o.numero ? " #" + o.numero : "");
   $("chatSub").textContent = o ? (o.nome || "Cliente") : "";
+  const fotoChat = fotoClienteValida(o);
+  $("chatAvatar").src = fotoChat || "";
+  $("chatAvatar").classList.toggle("hidden", !fotoChat);
   $("chatOverlay").classList.remove("hidden");
   syncChatListeners();
   renderChatMsgs();
@@ -1302,7 +1323,7 @@ function updateFilterCounts(){
 }
 let lastOrdersSig = "";
 function renderOrders(){
-  const osig = orderFilter + "|" + ordersSync + "|" + chatUnreadSig() + "|" + JSON.stringify(orders.map(o=>[o.id,o.status,o.numero,o.nome,o.endereco,o.latitude,o.longitude,o.total,o.trocoPara,o.tipo,o.pagamento,o.pagamentoStatus,o.motivoRecusa,o.entregadorEmail,(o.itens||[]).map(i=>[i.nome,i.sabor,i.qtd,i.preco])]));
+  const osig = orderFilter + "|" + ordersSync + "|" + chatUnreadSig() + "|" + JSON.stringify(orders.map(o=>[o.id,o.status,o.numero,o.nome,o.endereco,o.latitude,o.longitude,o.total,o.trocoPara,o.tipo,o.pagamento,o.pagamentoStatus,o.motivoRecusa,o.entregadorEmail,fotoSig(o),(o.itens||[]).map(i=>[i.nome,i.sabor,i.qtd,i.preco])]));
   updateFilterCounts();
   if (osig === lastOrdersSig) return;
   lastOrdersSig = osig;
@@ -1344,7 +1365,7 @@ function renderOrders(){
         <span class="order-num">#${esc(o.numero || o.id.slice(0,6))}</span>
         <span><span class="status-badge ${esc(status)}">${STATUS_LABEL[status] || esc(o.status || status)}</span>${isPixPago(o) ? ' <span class="pix-badge">Pago no Pix ✅</span>' : ""}</span>
       </div>
-      <div class="order-customer"><span class="avatar">👤</span>
+      <div class="order-customer">${avatarClienteHtml(o)}
         <div><div class="cname">${esc(o.nome || "Cliente")}</div>
         <div class="order-meta">${o.tipo === "retirada" ? "🏪 Retirada no local" : "🛵 Entrega"} · ${fmtWhen(o.criadoEm)}
         ${o.tipo !== "retirada" && o.endereco ? "<br>📍 " + esc(o.endereco) : ""}

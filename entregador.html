@@ -133,7 +133,9 @@
     display:grid;place-items:center;font-size:1.35rem}
   .client-row{display:flex;gap:14px;align-items:center;margin:10px 0;font-weight:700}
   .client-row .avatar{flex:none;width:50px;height:50px;border-radius:50%;background:#e3f0ff;
-    display:grid;place-items:center;font-size:1.35rem}
+    display:grid;place-items:center;font-size:1.35rem;font-weight:900;overflow:hidden}
+  .client-row .avatar img{width:100%;height:100%;object-fit:cover;display:block}
+  .chat-head .chat-avatar{flex:none;width:48px;height:48px;border-radius:50%;object-fit:cover}
   .order-items{background:#fff8ea;border-radius:18px;padding:12px 16px;line-height:1.7;font-weight:600}
   .order-total{background:#e9f9ee;border-radius:16px;padding:14px 18px;margin-top:14px;
     color:#0d7a38;font-size:1.1rem}
@@ -363,6 +365,7 @@
 <div class="chat-overlay hidden" id="chatOverlay" role="dialog" aria-modal="true" aria-label="Chat do pedido">
   <div class="chat-sheet">
     <div class="chat-head">
+      <img class="chat-avatar hidden" id="chatAvatar" alt="" />
       <div class="ct"><b id="chatTitle">💬 Chat do pedido</b><span id="chatSub"></span></div>
       <button type="button" class="chat-close" id="chatClose" aria-label="Fechar chat">✕</button>
     </div>
@@ -431,6 +434,21 @@ function showMsg(text, ok=true){
 }
 const esc = s => String(s ?? "").replace(/[&<>"]/g,
   c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+// Foto do cliente (opcional, vem no pedido): só aceita imagem base64
+// pequena; sem foto, mostra a inicial do nome.
+const fotoClienteValida = o => {
+  const v = o && o.fotoCliente;
+  return (typeof v === "string" && v.length <= 61440 &&
+    /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(v)) ? v : null;
+};
+const avatarClienteHtml = o => {
+  const foto = fotoClienteValida(o);
+  if (foto) return `<span class="avatar"><img src="${foto}" alt="" /></span>`;
+  const inicial = String((o && o.nome) || "C").trim().charAt(0).toUpperCase() || "C";
+  return `<span class="avatar">${esc(inicial)}</span>`;
+};
+const fotoSig = o => o && o.fotoCliente ? o.fotoCliente.length + ":" + o.fotoCliente.slice(-16) : "";
+
 const money = c => "R$ " + ((c||0)/100).toFixed(2).replace(".", ",");
 const letter = i => i < 26 ? String.fromCharCode(65 + i) : "A" + (i - 25);
 
@@ -622,6 +640,9 @@ function openChat(id){
   const o = chatPedidoAtual();
   $("chatTitle").textContent = "💬 Chat do pedido" + (o && o.numero ? " #" + o.numero : "");
   $("chatSub").textContent = o ? (o.nome || "Cliente") : "";
+  const fotoChat = fotoClienteValida(o);
+  $("chatAvatar").src = fotoChat || "";
+  $("chatAvatar").classList.toggle("hidden", !fotoChat);
   $("chatOverlay").classList.remove("hidden");
   syncChatListeners();
   renderChatMsgs();
@@ -815,7 +836,7 @@ function orderCard(o, opts = {}){
       <span>${badge}${hasGps(o) ? ' <span class="status-badge">📍 GPS</span>' : ""}</span>
     </div>
     <div class="addr"><span class="pin">📍</span><span>${esc(o.endereco || (hasGps(o) ? "Localização GPS do cliente" : "Sem endereço"))}</span></div>
-    <div class="client-row"><span class="avatar">👤</span>
+    <div class="client-row">${avatarClienteHtml(o)}
       <span>Cliente: ${esc(o.nome || "Cliente")}${o.observacao ? "<br><span class='order-meta'>📝 " + esc(o.observacao) + "</span>" : ""}</span></div>
     <div class="order-items">${itens}</div>
     ${o.pagamento === "pix"
@@ -826,7 +847,7 @@ function orderCard(o, opts = {}){
 }
 let lastRenderSig = "";
 function render(){
-  const rsig = ($("returnStore").checked?"1":"0") + "|" + chatUnreadSig() + "|" + JSON.stringify(orders.map(o=>[o.id,o.status,o.numero,o.nome,o.endereco,o.latitude,o.longitude,o.total,o.trocoPara,o.pagamento,o.pagamentoStatus,o.observacao,o.entregadorEmail,o.aceiteOrdem,(o.itens||[]).map(i=>[i.nome,i.sabor,i.qtd,i.preco])]));
+  const rsig = ($("returnStore").checked?"1":"0") + "|" + chatUnreadSig() + "|" + JSON.stringify(orders.map(o=>[o.id,o.status,o.numero,o.nome,o.endereco,o.latitude,o.longitude,o.total,o.trocoPara,o.pagamento,o.pagamentoStatus,o.observacao,o.entregadorEmail,o.aceiteOrdem,fotoSig(o),(o.itens||[]).map(i=>[i.nome,i.sabor,i.qtd,i.preco])]));
   $("connStatus").textContent = ordersSync || "🟡 conectando…";
   if (rsig === lastRenderSig) return;
   lastRenderSig = rsig;
