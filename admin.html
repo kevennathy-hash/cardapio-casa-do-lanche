@@ -185,6 +185,9 @@
   .order-total .tv{font-size:1.6rem;font-weight:900}
   .pay-line{background:#fff3cf;border-radius:14px;padding:12px 16px;margin-top:12px;
     display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;font-weight:600}
+  .pay-line.pix{background:#e2f6e9;color:#0b6e39}
+  .pix-badge{display:inline-block;border-radius:999px;padding:7px 14px;font-weight:800;
+    background:#d9f5e2;color:#0d7a38;text-transform:uppercase;letter-spacing:.03em;font-size:.85rem}
   .actions{gap:12px;margin-top:16px}
   .actions button{flex:1;min-height:58px;font-size:1.05rem;border-radius:18px}
   .actions .green[data-order-act="pronto"]{background:linear-gradient(180deg,#ffd21f,#ffc400);
@@ -926,8 +929,15 @@ const money = c => "R$ " + ((c||0)/100).toFixed(2).replace(".", ",");
 const STATUS_LABEL = {
   aguardando:"⏳ Aguardando confirmação", aceito:"👨‍🍳 Preparando",
   pronto:"✅ Pronto", saiu:"🛵 Saiu para entrega",
-  entregue:"🎉 Entregue", recusado:"❌ Recusado"
+  entregue:"🎉 Entregue", recusado:"❌ Recusado",
+  aguardando_pagamento:"💠 Aguardando pagamento Pix", cancelado:"⌛ Cancelado"
 };
+// Pix não pago (aguardando_pagamento) e expirado (cancelado) NUNCA aparecem
+// no Admin: filtrados na origem, então lista, filtros, contadores, badge,
+// bipe e total só enxergam pedidos visíveis.
+const HIDDEN_STATUSES = ["aguardando_pagamento", "cancelado"];
+function isHiddenOrder(o){ return HIDDEN_STATUSES.includes(orderStatus(o)); }
+function isPixPago(o){ return o.pagamento === "pix" && o.pagamentoStatus === "pago"; }
 function fmtWhen(ts){
   const d = ts && ts.toDate ? ts.toDate() : (ts ? new Date(ts) : null);
   if (!d || isNaN(d)) return "";
@@ -955,7 +965,8 @@ function subscribeOrders(){
   unsubOrders = onSnapshot(collection(db, "pedidos"), {includeMetadataChanges: true}, snap => {
     const ts = o => o.criadoEmMs || (o.criadoEm?.toMillis ? o.criadoEm.toMillis() : 0);
     orders = snap.docs.map(d => ({id:d.id, ...d.data()}))
-      .sort((a,b) => ts(b) - ts(a)).slice(0, 100);
+      .sort((a,b) => ts(b) - ts(a))
+      .filter(o => !isHiddenOrder(o)).slice(0, 100);
     ordersSync = (snap.metadata.fromCache ? "🟡 reconectando…" : "🟢 conectado") +
       " · atualizado " + new Date().toLocaleTimeString("pt-BR");
     $("connStatus").textContent =
@@ -992,11 +1003,12 @@ function orderStatus(o){
   const alias = {novo:"aguardando", aguardando_confirmacao:"aguardando",
     preparando:"aceito", em_preparo:"aceito", pronto_para_entrega:"pronto",
     saiu_para_entrega:"saiu", a_caminho:"saiu", finalizado:"entregue",
-    concluido:"entregue", cancelado:"recusado"};
+    concluido:"entregue"}; // cancelado é status próprio (oculto), não recusado
   return alias[raw] || raw;
 }
 function orderVisible(o, filter = orderFilter){
   const status = orderStatus(o);
+  if (HIDDEN_STATUSES.includes(status)) return false;
   if (filter === "todos") return true;
   if (filter === "ativos")
     return ["aguardando","aceito","pronto","saiu"].includes(status);
@@ -1016,13 +1028,13 @@ function updateFilterCounts(){
 }
 let lastOrdersSig = "";
 function renderOrders(){
-  const osig = orderFilter + "|" + ordersSync + "|" + JSON.stringify(orders.map(o=>[o.id,o.status,o.numero,o.nome,o.endereco,o.latitude,o.longitude,o.total,o.trocoPara,o.tipo,o.motivoRecusa,o.entregadorEmail,(o.itens||[]).map(i=>[i.nome,i.sabor,i.qtd,i.preco])]));
+  const osig = orderFilter + "|" + ordersSync + "|" + JSON.stringify(orders.map(o=>[o.id,o.status,o.numero,o.nome,o.endereco,o.latitude,o.longitude,o.total,o.trocoPara,o.tipo,o.pagamento,o.pagamentoStatus,o.motivoRecusa,o.entregadorEmail,(o.itens||[]).map(i=>[i.nome,i.sabor,i.qtd,i.preco])]));
   updateFilterCounts();
   if (osig === lastOrdersSig) return;
   lastOrdersSig = osig;
   const list = orders.filter(orderVisible);
   $("ordersStatus").textContent = orders.length
-    ? list.length + " pedido(s) nesta lista · " + orders.length + " no total (últimos 100). " + ordersSync
+    ? list.length + " pedido(s) nesta lista · " + orders.length + " no total (últimos 100 pedidos). " + ordersSync
     : "Nenhum pedido ainda. Quando um cliente enviar pelo cardápio, aparece aqui na hora.";
   const rank = {aguardando:0, aceito:1, pronto:2, saiu:3, entregue:4, recusado:5};
   list.sort((a,b) => (rank[orderStatus(a)]??9) - (rank[orderStatus(b)]??9));
@@ -1052,7 +1064,7 @@ function renderOrders(){
     return `<article class="card order-card ${status === "aguardando" ? "novo" : status === "aceito" ? "preparando" : status === "pronto" ? "pronto" : ""}">
       <div class="order-head">
         <span class="order-num">#${esc(o.numero || o.id.slice(0,6))}</span>
-        <span class="status-badge ${esc(status)}">${STATUS_LABEL[status] || esc(o.status || status)}</span>
+        <span><span class="status-badge ${esc(status)}">${STATUS_LABEL[status] || esc(o.status || status)}</span>${isPixPago(o) ? ' <span class="pix-badge">Pago no Pix ✅</span>' : ""}</span>
       </div>
       <div class="order-customer"><span class="avatar">👤</span>
         <div><div class="cname">${esc(o.nome || "Cliente")}</div>
@@ -1067,7 +1079,9 @@ function renderOrders(){
       <div class="order-items">${itens}</div>
       <div class="order-meta">Subtotal ${money(o.subtotal)}${o.taxa ? " · Taxa de entrega " + money(o.taxa) : ""}</div>
       <div class="order-total"><span>Total</span><span class="tv">${money(o.total)}</span></div>
-      <div class="pay-line"><span>💵 Pagamento: Dinheiro</span>${o.trocoPara ? "<span>Troco para <b>" + money(o.trocoPara) + "</b></span>" : ""}</div>
+      ${o.pagamento === "pix"
+        ? `<div class="pay-line pix"><span>💠 Pagamento: Pix${isPixPago(o) ? " — pago ✅" : ""}</span></div>`
+        : `<div class="pay-line"><span>💵 Pagamento: Dinheiro</span>${o.trocoPara ? "<span>Troco para <b>" + money(o.trocoPara) + "</b></span>" : ""}</div>`}
       <div class="actions">${btns.join("")}</div>
     </article>`;
   }).join("");

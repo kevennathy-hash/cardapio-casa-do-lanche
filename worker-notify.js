@@ -1,5 +1,6 @@
-// Worker da Casa do Lanche: serve o site (assets estáticos) e o endpoint
-// POST /notify, que dispara push OneSignal para os APKs.
+// Worker da Casa do Lanche: serve o site (assets estáticos), o endpoint
+// POST /notify (push OneSignal para os APKs) e os endpoints /pix/*
+// (pagamento Pix via Mercado Pago: criar cobrança, webhook e status).
 //
 // Como os aparelhos se identificam (tags do OneSignal, via ponte AndroidPush
 // dos APKs): papel=cliente|admin|entregador e pedido_id=<id do pedido no
@@ -8,6 +9,11 @@
 // A chave REST do OneSignal é secreta e NÃO fica no código: o Worker lê do
 // segredo ONESIGNAL_REST_KEY cadastrado no Cloudflare (veja o README).
 // Sem o segredo, /notify responde 503 e o site continua normal.
+//
+// Pix: os segredos MERCADO_PAGO_ACCESS_TOKEN e FIREBASE_SERVICE_ACCOUNT_JSON
+// (JSON da conta de serviço do Firebase) também vivem só no ambiente do
+// Cloudflare. Sem eles, /pix/criar responde 503 pix_nao_configurado,
+// /pix/config diz pixDisponivel=false e o resto do site continua normal.
 
 // App ID público do OneSignal (não é segredo; vai também nos APKs).
 const ONESIGNAL_APP_ID = "7b029df6-5a61-4512-bb5f-b09917ec1bba";
@@ -88,6 +94,17 @@ export function montarAviso({ evento, pedidoId, numero, status, tipo }) {
       mensagem: numero ? `Pedido ${ref} está pronto para entrega.` : "Um pedido está pronto para entrega.",
     };
   }
+  // pagamento_confirmado é evento INTERNO (só o webhook/status do Pix dispara,
+  // depois de confirmar o pagamento no Mercado Pago). Ele NÃO entra em
+  // EVENTOS, então o /notify público continua recusando esse evento.
+  if (evento === "pagamento_confirmado") {
+    return {
+      tagKey: "pedido_id",
+      tagValue: pedidoId,
+      titulo: "Pagamento confirmado ✅",
+      mensagem: comRef("Seu pedido{ref} foi pago no Pix e já caiu na loja."),
+    };
+  }
   // status_cliente -> aparelho do cliente daquele pedido (tag pedido_id).
   const textos = {
     aceito: ["Pedido aceito", "Seu pedido{ref} foi aceito e já está sendo preparado."],
@@ -127,6 +144,1116 @@ export function montarPayload(dados) {
 }
 
 // ---------------------------------------------------------------------------
+// Pix via Mercado Pago.
+//
+// Fluxo: o cliente cria o pedido no Firestore com status
+// "aguardando_pagamento" (oculto do Admin), pagamento "pix", total em
+// CENTAVOS, emailCliente e criadoEmMs, e chama POST /pix/criar. O Worker
+// cria a cobrança Pix no Mercado Pago e devolve o QR. A confirmação NUNCA
+// vem do corpo do webhook: o Worker sempre consulta o pagamento na API do
+// Mercado Pago com o token secreto. Pagamento aprovado -> pedido vira
+// "aguardando" (aparece no Admin) + push pedido_novo (admin) e
+// pagamento_confirmado (cliente). Sem pagamento em 15 min -> "cancelado"
+// (pagamentoStatus "expirado"); se o Pix cair depois disso, o pedido volta
+// para "aguardando" do mesmo jeito — dinheiro recebido não se perde.
+//
+// Segredos (só via env do Cloudflare, nunca no código):
+//   MERCADO_PAGO_ACCESS_TOKEN        token da conta Mercado Pago da loja
+//   FIREBASE_SERVICE_ACCOUNT_JSON    JSON da conta de serviço do Firebase
+//                                    (escrita autenticada no Firestore)
+// ---------------------------------------------------------------------------
+
+const FIRESTORE_PROJECT_ID = "gen-lang-client-0007053652";
+const FIRESTORE_DATABASE_ID = "ai-studio-44c20e01-5845-4ebe-9b23-879498db07e2";
+const FIRESTORE_DOCUMENTS_URL =
+  `https://firestore.googleapis.com/v1/projects/${FIRESTORE_PROJECT_ID}` +
+  `/databases/${FIRESTORE_DATABASE_ID}/documents`;
+const MERCADO_PAGO_PAYMENTS_URL = "https://api.mercadopago.com/v1/payments";
+const PIX_NOTIFICATION_URL =
+  "https://cardapio-casa-do-lanche.kevennathy.workers.dev/pix/webhook";
+// Prazo que o APP impõe ao cliente: 15 min a partir da criação do pedido.
+const PIX_EXPIRACAO_APP_MS = 15 * 60 * 1000;
+// No Mercado Pago pedimos 30 min porque a API pode recusar date_of_expiration
+// menor que 30 min. Quem manda é o prazo de 15 min daqui: vencido ele, o
+// pedido é cancelado mesmo com a cobrança ainda aberta no MP (e se o cliente
+// pagar mesmo assim, o webhook/status resgata o pedido para "aguardando").
+const PIX_EXPIRACAO_MP_MS = 30 * 60 * 1000;
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+// ID de pagamento do Mercado Pago: numérico.
+const PAGAMENTO_ID_RE = /^[0-9]{1,20}$/;
+
+// --- Firestore REST: parse/encode de valores -------------------------------
+
+// Converte um valor REST do Firestore para JS: string/integer/double/
+// boolean/timestamp(->Date)/null/array/map. Tipos raros (reference, geo,
+// bytes) viram o valor cru — não são regravados por este Worker.
+export function parseValorFirestore(valor) {
+  if (!valor || typeof valor !== "object") return null;
+  if ("stringValue" in valor) return valor.stringValue;
+  if ("integerValue" in valor) return Number(valor.integerValue);
+  if ("doubleValue" in valor) return Number(valor.doubleValue);
+  if ("booleanValue" in valor) return valor.booleanValue === true;
+  if ("timestampValue" in valor) {
+    const d = new Date(valor.timestampValue);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+  if ("nullValue" in valor) return null;
+  if ("arrayValue" in valor)
+    return ((valor.arrayValue && valor.arrayValue.values) || []).map(parseValorFirestore);
+  if ("mapValue" in valor) return parseCamposFirestore(valor.mapValue && valor.mapValue.fields);
+  if ("referenceValue" in valor) return valor.referenceValue;
+  if ("geoPointValue" in valor)
+    return {
+      latitude: Number(valor.geoPointValue.latitude || 0),
+      longitude: Number(valor.geoPointValue.longitude || 0),
+    };
+  if ("bytesValue" in valor) return valor.bytesValue;
+  return null;
+}
+
+export function parseCamposFirestore(fields) {
+  const out = {};
+  for (const [chave, valor] of Object.entries(fields || {}))
+    out[chave] = parseValorFirestore(valor);
+  return out;
+}
+
+// Documento REST -> {id, dados}. null se não for um documento.
+export function parseDocumentoFirestore(doc) {
+  if (!doc || typeof doc !== "object" || Array.isArray(doc)) return null;
+  const nome = typeof doc.name === "string" ? doc.name : "";
+  return { id: nome ? nome.split("/").pop() : "", dados: parseCamposFirestore(doc.fields) };
+}
+
+// JS -> valor REST do Firestore (inverso do parse acima).
+export function codificarValorFirestore(valor) {
+  if (valor === null || valor === undefined) return { nullValue: null };
+  if (valor instanceof Date) return { timestampValue: valor.toISOString() };
+  if (typeof valor === "boolean") return { booleanValue: valor };
+  if (typeof valor === "string") return { stringValue: valor };
+  if (typeof valor === "number") {
+    if (!Number.isFinite(valor)) return { nullValue: null };
+    return Number.isInteger(valor)
+      ? { integerValue: String(valor) }
+      : { doubleValue: valor };
+  }
+  if (Array.isArray(valor))
+    return { arrayValue: { values: valor.map(codificarValorFirestore) } };
+  if (typeof valor === "object")
+    return { mapValue: { fields: codificarCamposFirestore(valor) } };
+  return { nullValue: null };
+}
+
+export function codificarCamposFirestore(dados) {
+  const out = {};
+  for (const [chave, valor] of Object.entries(dados || {}))
+    if (valor !== undefined) out[chave] = codificarValorFirestore(valor);
+  return out;
+}
+
+// --- Regras puras do Pix (testáveis sem rede) -------------------------------
+
+export function emailValido(email) {
+  return typeof email === "string" && email.trim().length <= 254 && EMAIL_RE.test(email.trim());
+}
+
+// O cliente grava emailCliente; "email" é aceito como reserva.
+export function resolverEmailCliente(pedido) {
+  const email = pedido && (pedido.emailCliente || pedido.email);
+  return typeof email === "string" ? email.trim() : "";
+}
+
+function numeroValido(numero) {
+  return typeof numero === "string" && NUMERO_RE.test(numero.trim()) ? numero.trim() : "";
+}
+
+// Instante de criação do pedido em ms (criadoEmMs, ou criadoEm, ou derivado
+// do pixExpiraEmMs já salvo). null quando não dá para saber.
+function criadoEmMsDoPedido(pedido) {
+  if (!pedido) return null;
+  if (Number.isFinite(pedido.criadoEmMs) && pedido.criadoEmMs > 0) return pedido.criadoEmMs;
+  const criadoEm = pedido.criadoEm;
+  if (criadoEm instanceof Date && !Number.isNaN(criadoEm.getTime())) return criadoEm.getTime();
+  if (typeof criadoEm === "string") {
+    const t = Date.parse(criadoEm);
+    if (!Number.isNaN(t)) return t;
+  }
+  if (Number.isFinite(pedido.pixExpiraEmMs) && pedido.pixExpiraEmMs > 0)
+    return pedido.pixExpiraEmMs - PIX_EXPIRACAO_APP_MS;
+  return null;
+}
+
+// Decisão de expiração: 15 min a partir da criação do pedido.
+export function decidirExpiracaoPix(pedido, agoraMs = Date.now()) {
+  const criadoEmMs = criadoEmMsDoPedido(pedido);
+  const expiraEmMs =
+    criadoEmMs !== null
+      ? criadoEmMs + PIX_EXPIRACAO_APP_MS
+      : Number.isFinite(pedido && pedido.pixExpiraEmMs)
+        ? pedido.pixExpiraEmMs
+        : null;
+  return { expiraEmMs, expirado: expiraEmMs !== null && agoraMs >= expiraEmMs };
+}
+
+// Valor pago (reais, no MP) confere com o total do pedido (centavos)?
+// Tolerância de 1 centavo para arredondamento de ponto flutuante.
+export function validarValorPagamento(totalCentavos, valorMercadoPago) {
+  if (!Number.isFinite(totalCentavos) || totalCentavos <= 0) return false;
+  if (!Number.isFinite(valorMercadoPago) || valorMercadoPago <= 0) return false;
+  return Math.abs(Math.round(valorMercadoPago * 100) - Math.round(totalCentavos)) <= 1;
+}
+
+// Chave de idempotência determinística por pedido: repetir o /pix/criar
+// (timeout, toque duplo) não gera uma segunda cobrança no Mercado Pago.
+export function chaveIdempotenciaPix(pedidoId) {
+  return `casa-do-lanche-pix-${pedidoId}`;
+}
+
+// Payload de criação do pagamento Pix no Mercado Pago.
+export function montarPayloadPixMercadoPago({ pedidoId, pedido, agoraMs = Date.now() }) {
+  const numero = numeroValido(pedido && pedido.numero);
+  const nome = typeof (pedido && pedido.nome) === "string" ? pedido.nome.trim() : "";
+  return {
+    // total está em centavos; o MP quer reais com 2 casas.
+    transaction_amount: Number((Math.round(pedido.total) / 100).toFixed(2)),
+    description: numero ? `Casa do Lanche #${numero}` : `Casa do Lanche pedido ${pedidoId}`,
+    payment_method_id: "pix",
+    external_reference: pedidoId,
+    notification_url: PIX_NOTIFICATION_URL,
+    // 30 min no MP (mínimo aceito); o prazo real do cliente é 15 min aqui.
+    date_of_expiration: new Date(agoraMs + PIX_EXPIRACAO_MP_MS).toISOString(),
+    payer: {
+      email: resolverEmailCliente(pedido),
+      first_name: (nome.split(/\s+/)[0] || "Cliente").slice(0, 50),
+    },
+  };
+}
+
+// QR Pix dentro da resposta do Mercado Pago (nulls quando ausente).
+export function extrairQrPix(pagamento) {
+  const dados =
+    (pagamento &&
+      pagamento.point_of_interaction &&
+      pagamento.point_of_interaction.transaction_data) ||
+    {};
+  return {
+    qrCode: typeof dados.qr_code === "string" && dados.qr_code ? dados.qr_code : null,
+    qrCodeBase64:
+      typeof dados.qr_code_base64 === "string" && dados.qr_code_base64
+        ? dados.qr_code_base64
+        : null,
+    ticketUrl: typeof dados.ticket_url === "string" && dados.ticket_url ? dados.ticket_url : null,
+  };
+}
+
+// Extrai tipo + id do pagamento de um webhook do MP, em qualquer formato:
+// corpo {type:"payment", data:{id}}, {topic:"payment", id}, ou query
+// ?data.id=...&type=payment / ?id=...&topic=payment. O corpo NÃO é confiável:
+// isto só diz QUAL pagamento consultar na API.
+export function extrairEventoWebhookPix(body, searchParams) {
+  const corpo = body && typeof body === "object" && !Array.isArray(body) ? body : {};
+  const query = searchParams || new URLSearchParams();
+  const tipoBruto =
+    corpo.type || corpo.topic || query.get("type") || query.get("topic") || "";
+  const acao = typeof corpo.action === "string" ? corpo.action : "";
+  const idBruto =
+    (corpo.data && corpo.data.id !== undefined && corpo.data.id !== null
+      ? corpo.data.id
+      : undefined) ??
+    corpo.id ??
+    query.get("data.id") ??
+    query.get("id");
+  const pagamentoId =
+    idBruto !== undefined && idBruto !== null && PAGAMENTO_ID_RE.test(String(idBruto).trim())
+      ? String(idBruto).trim()
+      : "";
+  return {
+    tipo: typeof tipoBruto === "string" ? tipoBruto : "",
+    acao,
+    pagamentoId,
+  };
+}
+
+// Novo historico com a entrada no fim (leia-e-regrave via REST; o pedido é
+// pequeno e só este Worker escreve nessas transições).
+export function anexarHistorico(pedido, entrada) {
+  const atual =
+    pedido && Array.isArray(pedido.historico)
+      ? pedido.historico.filter((i) => i && typeof i === "object" && !Array.isArray(i))
+      : [];
+  return [...atual, entrada];
+}
+
+// Atualizações para expirar um pedido aguardando_pagamento vencido.
+export function atualizacoesExpiracaoPix(pedido, agoraMs = Date.now()) {
+  if (!pedido || pedido.status !== "aguardando_pagamento") return null;
+  return {
+    status: "cancelado",
+    pagamentoStatus: "expirado",
+    historico: anexarHistorico(pedido, {
+      status: "cancelado",
+      em: agoraMs,
+      por: "pix_expirado",
+    }),
+  };
+}
+
+// Decisão pura de sincronização pedido x pagamento do MP. Retorna a ação,
+// as atualizações a gravar (ou null = nada a fazer, ex.: webhook duplicado)
+// e se deve disparar os pushes. Quem chama grava e envia.
+export function decidirSincronizacaoPix({ pedido, pagamento, agoraMs = Date.now() }) {
+  const p = pedido || {};
+  const pag = pagamento || {};
+  const mpStatus = typeof pag.status === "string" ? pag.status : "";
+  const pagamentoId =
+    pag.id !== undefined && pag.id !== null && String(pag.id) !== ""
+      ? String(pag.id)
+      : p.pagamentoId || null;
+  const comPagamentoId = pagamentoId ? { pagamentoId } : {};
+  const base = {
+    acao: "ignorado",
+    atualizacoes: null,
+    pushAdmin: false,
+    pushClienteConfirmado: false,
+    statusFinal: p.status || null,
+    pagamentoStatusFinal: p.pagamentoStatus || null,
+  };
+
+  if (mpStatus === "approved") {
+    // Conferência antes de liberar o pedido: método Pix e valor exato.
+    // Divergência não libera nem cancela: marca "divergente" para revisão
+    // manual (o dinheiro entrou, mas não bate com o pedido).
+    const divergente = (acao) => {
+      if (
+        (p.status === "aguardando_pagamento" || p.status === "cancelado") &&
+        p.pagamentoStatus !== "divergente"
+      ) {
+        return {
+          ...base,
+          acao,
+          atualizacoes: { pagamentoStatus: "divergente", ...comPagamentoId },
+          pagamentoStatusFinal: "divergente",
+        };
+      }
+      return { ...base, acao };
+    };
+    if (pag.payment_method_id !== "pix") return divergente("metodo_invalido");
+    if (!validarValorPagamento(p.total, pag.transaction_amount))
+      return divergente("valor_divergente");
+
+    if (p.status === "aguardando_pagamento" || p.status === "cancelado") {
+      // Transição que libera o pedido (inclusive resgate de expirado que
+      // pagou). É só aqui que os pushes saem — duplicado não repete.
+      return {
+        acao: "aprovado",
+        atualizacoes: {
+          status: "aguardando",
+          pagamentoStatus: "pago",
+          pagoEm: new Date(agoraMs),
+          historico: anexarHistorico(p, { status: "aguardando", em: agoraMs, por: "pix" }),
+          ...comPagamentoId,
+        },
+        pushAdmin: true,
+        pushClienteConfirmado: true,
+        statusFinal: "aguardando",
+        pagamentoStatusFinal: "pago",
+      };
+    }
+    if (p.status === "aguardando" && p.pagamentoStatus !== "pago") {
+      // Já liberado, só faltava marcar pago: corrige sem push novo.
+      return {
+        ...base,
+        acao: "aprovado",
+        atualizacoes: {
+          pagamentoStatus: "pago",
+          pagoEm: new Date(agoraMs),
+          ...comPagamentoId,
+        },
+        pagamentoStatusFinal: "pago",
+      };
+    }
+    return base; // já pago / loja já avançou: idempotente, nada a fazer
+  }
+
+  if (["pending", "in_process", "authorized", "in_mediation"].includes(mpStatus)) {
+    if (
+      p.status === "aguardando_pagamento" &&
+      (p.pagamentoStatus !== "pendente" ||
+        (pagamentoId && p.pagamentoId !== pagamentoId))
+    ) {
+      return {
+        ...base,
+        acao: "pendente",
+        atualizacoes: { pagamentoStatus: "pendente", ...comPagamentoId },
+        pagamentoStatusFinal: "pendente",
+      };
+    }
+    return { ...base, acao: "pendente" };
+  }
+
+  if (mpStatus === "rejected" || mpStatus === "cancelled") {
+    // Escolha documentada: rejected/cancelled no MP é definitivo para esta
+    // cobrança (não há como o cliente pagar esse QR depois), então o pedido
+    // é cancelado já, sem esperar os 15 min. O cliente faz um pedido novo.
+    // Pedido já pago/em andamento na loja nunca é cancelado por aqui.
+    const pagamentoStatusFinal = mpStatus === "rejected" ? "recusado" : "cancelado";
+    const acao = mpStatus === "rejected" ? "recusado" : "cancelado_mp";
+    if (p.status === "aguardando_pagamento") {
+      return {
+        ...base,
+        acao,
+        atualizacoes: {
+          status: "cancelado",
+          pagamentoStatus: pagamentoStatusFinal,
+          historico: anexarHistorico(p, { status: "cancelado", em: agoraMs, por: "pix" }),
+          ...comPagamentoId,
+        },
+        statusFinal: "cancelado",
+        pagamentoStatusFinal,
+      };
+    }
+    if (
+      p.status === "cancelado" &&
+      p.pagamentoStatus !== pagamentoStatusFinal &&
+      p.pagamentoStatus !== "pago"
+    ) {
+      return {
+        ...base,
+        acao,
+        atualizacoes: { pagamentoStatus: pagamentoStatusFinal, ...comPagamentoId },
+        pagamentoStatusFinal,
+      };
+    }
+    return { ...base, acao };
+  }
+
+  if (mpStatus === "refunded" || mpStatus === "charged_back") {
+    // Estorno não mexe no status da loja sozinho: marca e deixa para o
+    // humano decidir (o pedido pode já ter sido entregue).
+    if (p.pagamentoStatus !== "estornado") {
+      return {
+        ...base,
+        acao: "estornado",
+        atualizacoes: { pagamentoStatus: "estornado", ...comPagamentoId },
+        pagamentoStatusFinal: "estornado",
+      };
+    }
+    return { ...base, acao: "estornado" };
+  }
+
+  return base;
+}
+
+// --- Configuração / segredos -------------------------------------------------
+
+function tokenMercadoPago(env) {
+  const token = env && env.MERCADO_PAGO_ACCESS_TOKEN;
+  return typeof token === "string" && token.trim() ? token.trim() : "";
+}
+
+// Conta de serviço do Firebase a partir do segredo JSON. null se ausente ou
+// inválida (nunca lança: Pix desligado não pode quebrar o site).
+export function parseContaServico(env) {
+  const bruto = env && env.FIREBASE_SERVICE_ACCOUNT_JSON;
+  if (typeof bruto !== "string" || !bruto.trim()) return null;
+  let dados;
+  try {
+    dados = JSON.parse(bruto);
+  } catch {
+    return null;
+  }
+  if (!dados || typeof dados !== "object") return null;
+  const clientEmail = typeof dados.client_email === "string" ? dados.client_email.trim() : "";
+  const privateKey = typeof dados.private_key === "string" ? dados.private_key : "";
+  if (!clientEmail.includes("@") || !privateKey.includes("BEGIN PRIVATE KEY")) return null;
+  const tokenUri =
+    typeof dados.token_uri === "string" && dados.token_uri.startsWith("https://")
+      ? dados.token_uri
+      : "https://oauth2.googleapis.com/token";
+  return { client_email: clientEmail, private_key: privateKey, token_uri: tokenUri };
+}
+
+// Pix só está disponível com os dois segredos presentes e válidos.
+export function pixConfigurado(env) {
+  return Boolean(tokenMercadoPago(env) && parseContaServico(env));
+}
+
+function erroComCodigo(codigo, status) {
+  const erro = new Error(codigo);
+  erro.codigo = codigo;
+  if (status) erro.status = status;
+  return erro;
+}
+
+// --- Firestore autenticado (conta de serviço, OAuth2 JWT RS256) -------------
+
+let cacheTokenFirestore = { clientEmail: "", token: "", expiraEmMs: 0 };
+
+function base64UrlDeBytes(bytes) {
+  let binario = "";
+  bytes.forEach((b) => {
+    binario += String.fromCharCode(b);
+  });
+  return btoa(binario).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function base64UrlDeTexto(texto) {
+  return base64UrlDeBytes(new TextEncoder().encode(texto));
+}
+
+// Access token do Firestore via JWT assinado com a chave da conta de serviço
+// (WebCrypto RS256, scope datastore), com cache em memória do isolate.
+async function obterTokenFirestore(env, agoraMs = Date.now()) {
+  const conta = parseContaServico(env);
+  if (!conta) throw erroComCodigo("pix_nao_configurado", 503);
+  if (
+    cacheTokenFirestore.clientEmail === conta.client_email &&
+    cacheTokenFirestore.token &&
+    cacheTokenFirestore.expiraEmMs > agoraMs + 60 * 1000
+  )
+    return cacheTokenFirestore.token;
+
+  const iat = Math.floor(agoraMs / 1000);
+  const cabecalho = base64UrlDeTexto(JSON.stringify({ alg: "RS256", typ: "JWT" }));
+  const corpo = base64UrlDeTexto(
+    JSON.stringify({
+      iss: conta.client_email,
+      scope: "https://www.googleapis.com/auth/datastore",
+      aud: conta.token_uri,
+      iat,
+      exp: iat + 3600,
+    })
+  );
+  const pemBase64 = conta.private_key
+    .replace(/-----BEGIN PRIVATE KEY-----/g, "")
+    .replace(/-----END PRIVATE KEY-----/g, "")
+    .replace(/\s+/g, "");
+  const chaveBytes = Uint8Array.from(atob(pemBase64), (c) => c.charCodeAt(0));
+  const chave = await crypto.subtle.importKey(
+    "pkcs8",
+    chaveBytes.buffer,
+    { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+  const assinatura = await crypto.subtle.sign(
+    "RSASSA-PKCS1-v1_5",
+    chave,
+    new TextEncoder().encode(`${cabecalho}.${corpo}`)
+  );
+  const jwt = `${cabecalho}.${corpo}.${base64UrlDeBytes(new Uint8Array(assinatura))}`;
+
+  let resp;
+  try {
+    resp = await fetch(conta.token_uri, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
+        assertion: jwt,
+      }).toString(),
+    });
+  } catch {
+    throw erroComCodigo("firestore_indisponivel", 502);
+  }
+  if (!resp.ok) throw erroComCodigo("firestore_indisponivel", 502);
+  const dados = await resp.json().catch(() => ({}));
+  if (!dados.access_token) throw erroComCodigo("firestore_indisponivel", 502);
+  cacheTokenFirestore = {
+    clientEmail: conta.client_email,
+    token: dados.access_token,
+    expiraEmMs: agoraMs + (Number(dados.expires_in) || 3600) * 1000,
+  };
+  return cacheTokenFirestore.token;
+}
+
+function urlPedidoFirestore(pedidoId) {
+  return `${FIRESTORE_DOCUMENTS_URL}/pedidos/${encodeURIComponent(pedidoId)}`;
+}
+
+// Lê o pedido. 404 -> null. Com exigirAuth, falha de autenticação lança
+// (antes de criar cobrança no MP); sem, cai para leitura pública se preciso.
+async function lerPedidoFirestore(pedidoId, env, { exigirAuth = false } = {}) {
+  const headers = {};
+  if (parseContaServico(env)) {
+    try {
+      headers.Authorization = `Bearer ${await obterTokenFirestore(env)}`;
+    } catch (erro) {
+      if (exigirAuth) throw erro;
+      console.log("pix: leitura do pedido sem auth (token indisponivel)");
+    }
+  } else if (exigirAuth) {
+    throw erroComCodigo("pix_nao_configurado", 503);
+  }
+  let resp;
+  try {
+    resp = await fetch(urlPedidoFirestore(pedidoId), { headers });
+  } catch {
+    throw erroComCodigo("firestore_indisponivel", 502);
+  }
+  if (resp.status === 404) return null;
+  if (!resp.ok) throw erroComCodigo("firestore_indisponivel", 502);
+  const doc = await resp.json().catch(() => null);
+  const parsed = parseDocumentoFirestore(doc);
+  if (!parsed) throw erroComCodigo("firestore_indisponivel", 502);
+  return { id: parsed.id || pedidoId, dados: parsed.dados };
+}
+
+// PATCH autenticado só dos campos informados (updateMask) + atualizadoEm.
+async function atualizarPedidoFirestore(pedidoId, atualizacoes, env, agoraMs = Date.now()) {
+  const campos = { ...atualizacoes, atualizadoEm: new Date(agoraMs) };
+  const params = new URLSearchParams();
+  for (const chave of Object.keys(campos)) params.append("updateMask.fieldPaths", chave);
+  const token = await obterTokenFirestore(env, agoraMs);
+  let resp;
+  try {
+    resp = await fetch(`${urlPedidoFirestore(pedidoId)}?${params.toString()}`, {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json; charset=utf-8",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ fields: codificarCamposFirestore(campos) }),
+    });
+  } catch {
+    throw erroComCodigo("firestore_indisponivel", 502);
+  }
+  if (!resp.ok) throw erroComCodigo("firestore_indisponivel", 502);
+  return campos;
+}
+
+// Pedidos aguardando_pagamento (para o cron expirar os vencidos).
+async function consultarPedidosAguardandoPagamento(env) {
+  const token = await obterTokenFirestore(env);
+  let resp;
+  try {
+    resp = await fetch(`${FIRESTORE_DOCUMENTS_URL}:runQuery`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json; charset=utf-8",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        structuredQuery: {
+          from: [{ collectionId: "pedidos" }],
+          where: {
+            fieldFilter: {
+              field: { fieldPath: "status" },
+              op: "EQUAL",
+              value: { stringValue: "aguardando_pagamento" },
+            },
+          },
+          limit: 50,
+        },
+      }),
+    });
+  } catch {
+    throw erroComCodigo("firestore_indisponivel", 502);
+  }
+  if (!resp.ok) throw erroComCodigo("firestore_indisponivel", 502);
+  const linhas = await resp.json().catch(() => []);
+  if (!Array.isArray(linhas)) return [];
+  return linhas
+    .map((linha) => parseDocumentoFirestore(linha && linha.document))
+    .filter((doc) => doc && doc.id)
+    .map((doc) => ({ id: doc.id, dados: doc.dados }));
+}
+
+// --- Mercado Pago -------------------------------------------------------------
+
+async function consultarPagamentoMercadoPago(pagamentoId, env) {
+  let resp;
+  try {
+    resp = await fetch(`${MERCADO_PAGO_PAYMENTS_URL}/${encodeURIComponent(pagamentoId)}`, {
+      headers: { Authorization: `Bearer ${tokenMercadoPago(env)}` },
+    });
+  } catch {
+    throw erroComCodigo("mercado_pago_indisponivel", 502);
+  }
+  if (!resp.ok) throw erroComCodigo("mercado_pago_indisponivel", 502);
+  return resp.json();
+}
+
+async function criarPagamentoMercadoPago(payload, pedidoId, env) {
+  let resp;
+  try {
+    resp = await fetch(MERCADO_PAGO_PAYMENTS_URL, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json; charset=utf-8",
+        Authorization: `Bearer ${tokenMercadoPago(env)}`,
+        "X-Idempotency-Key": chaveIdempotenciaPix(pedidoId),
+      },
+      body: JSON.stringify(payload),
+    });
+  } catch {
+    throw erroComCodigo("mercado_pago_indisponivel", 502);
+  }
+  if (!resp.ok) {
+    // Não vaza o corpo do MP para o cliente; só o status para diagnóstico.
+    console.log(`pix: mercado pago recusou criacao (HTTP ${resp.status})`);
+    throw erroComCodigo("mercado_pago_recusou", 502);
+  }
+  return resp.json();
+}
+
+// Aplica a decisão de sincronização: grava no Firestore e dispara os pushes
+// da transição (falha de push não desfaz nada, só registra).
+async function sincronizarPedidoComPagamento({ pedidoId, pedido, pagamento, env, agoraMs }) {
+  const decisao = decidirSincronizacaoPix({ pedido, pagamento, agoraMs });
+  let atualizado = pedido;
+  if (decisao.atualizacoes) {
+    await atualizarPedidoFirestore(pedidoId, decisao.atualizacoes, env, agoraMs);
+    atualizado = { ...pedido, ...decisao.atualizacoes };
+  }
+  const numero = numeroValido(atualizado.numero);
+  if (decisao.pushAdmin) {
+    const r = await enviarPush(
+      montarPayload({ evento: "pedido_novo", pedidoId, numero, status: "", tipo: "" }),
+      env
+    );
+    if (!r.ok) console.log("pix: push pedido_novo falhou:", JSON.stringify(r));
+  }
+  if (decisao.pushClienteConfirmado) {
+    const r = await enviarPush(
+      montarPayload({ evento: "pagamento_confirmado", pedidoId, numero, status: "", tipo: "" }),
+      env
+    );
+    if (!r.ok) console.log("pix: push pagamento_confirmado falhou:", JSON.stringify(r));
+  }
+  return { decisao, pedido: atualizado };
+}
+
+// Expira o pedido se estiver aguardando_pagamento e vencido.
+async function expirarPedidoSeVencido({ pedidoId, pedido, env, agoraMs }) {
+  if (!decidirExpiracaoPix(pedido, agoraMs).expirado) return { expirou: false, pedido };
+  const atualizacoes = atualizacoesExpiracaoPix(pedido, agoraMs);
+  if (!atualizacoes) return { expirou: false, pedido };
+  await atualizarPedidoFirestore(pedidoId, atualizacoes, env, agoraMs);
+  return { expirou: true, pedido: { ...pedido, ...atualizacoes } };
+}
+
+// Cron: expira pedidos Pix vencidos. Antes de cancelar, sincroniza com o MP
+// (pode ter pago); se a consulta falhar, deixa para o próximo ciclo em vez
+// de cancelar um pedido possivelmente pago. Sem conta de serviço, pula.
+export async function expirarPedidosPixVencidos(env, agoraMs = Date.now()) {
+  if (!parseContaServico(env)) {
+    console.log("pix cron: sem conta de servico, expiracao pulada");
+    return { verificados: 0, expirados: 0 };
+  }
+  let pedidos;
+  try {
+    pedidos = await consultarPedidosAguardandoPagamento(env);
+  } catch (erro) {
+    console.log("pix cron: consulta de pedidos falhou:", erro && erro.codigo);
+    return { verificados: 0, expirados: 0 };
+  }
+  let expirados = 0;
+  for (const { id, dados } of pedidos) {
+    try {
+      if (!decidirExpiracaoPix(dados, agoraMs).expirado) continue;
+      let atual = dados;
+      if (dados.pagamentoId && tokenMercadoPago(env)) {
+        let pagamento;
+        try {
+          pagamento = await consultarPagamentoMercadoPago(String(dados.pagamentoId), env);
+        } catch {
+          console.log(`pix cron: consulta MP falhou para ${id}, tenta no proximo ciclo`);
+          continue;
+        }
+        const sync = await sincronizarPedidoComPagamento({
+          pedidoId: id,
+          pedido: dados,
+          pagamento,
+          env,
+          agoraMs,
+        });
+        atual = sync.pedido;
+      }
+      const resultado = await expirarPedidoSeVencido({
+        pedidoId: id,
+        pedido: atual,
+        env,
+        agoraMs,
+      });
+      if (resultado.expirou) expirados++;
+    } catch (erro) {
+      console.log(`pix cron: erro no pedido ${id}:`, erro && erro.codigo);
+    }
+  }
+  return { verificados: pedidos.length, expirados };
+}
+
+// --- Endpoints /pix/* ----------------------------------------------------------
+
+async function lerCorpoJson(request, maxBytes) {
+  const declared = Number(request.headers.get("content-length") || 0);
+  if (declared > maxBytes)
+    return { respostaErro: jsonResponse({ ok: false, erro: "corpo_muito_grande" }, 413) };
+  let raw;
+  try {
+    raw = await request.text();
+  } catch {
+    return { respostaErro: jsonResponse({ ok: false, erro: "corpo_invalido" }, 400) };
+  }
+  if (raw.length > maxBytes)
+    return { respostaErro: jsonResponse({ ok: false, erro: "corpo_muito_grande" }, 413) };
+  try {
+    return { body: JSON.parse(raw) };
+  } catch {
+    return { respostaErro: jsonResponse({ ok: false, erro: "json_invalido" }, 400) };
+  }
+}
+
+function pedidoIdDoCorpo(body) {
+  const pedidoId = body && typeof body.pedidoId === "string" ? body.pedidoId.trim() : "";
+  return PEDIDO_ID_RE.test(pedidoId) ? pedidoId : "";
+}
+
+// Resposta comum de criar/status. QR só enquanto pendente; nenhum dado
+// pessoal (nome/e-mail/endereço) sai daqui.
+function dadosRespostaPix(pedidoId, pedido, pagamento, agoraMs) {
+  const { expiraEmMs, expirado } = decidirExpiracaoPix(pedido, agoraMs);
+  const qr =
+    pedido.pagamentoStatus === "pendente"
+      ? extrairQrPix(pagamento)
+      : { qrCode: null, qrCodeBase64: null, ticketUrl: null };
+  return {
+    ok: true,
+    pedidoId,
+    numero: pedido.numero || null,
+    total: Number.isFinite(pedido.total) ? pedido.total : null,
+    pagamentoId:
+      pedido.pagamentoId ||
+      (pagamento && pagamento.id !== undefined && pagamento.id !== null
+        ? String(pagamento.id)
+        : null),
+    status: pedido.status || null,
+    pagamentoStatus: pedido.pagamentoStatus || null,
+    qrCode: qr.qrCode,
+    qrCodeBase64: qr.qrCodeBase64,
+    ticketUrl: qr.ticketUrl,
+    expiraEmMs,
+    expirado,
+  };
+}
+
+function handlePixConfig(request, env) {
+  if (request.method !== "GET")
+    return jsonResponse({ ok: false, erro: "metodo_nao_permitido" }, 405, { Allow: "GET" });
+  // Só o booleano: nenhum segredo ou pista de qual falta.
+  return jsonResponse(
+    { ok: true, pixDisponivel: pixConfigurado(env), expiracaoMinutos: 15 },
+    200
+  );
+}
+
+async function handlePixCriar(request, env) {
+  if (request.method !== "POST")
+    return jsonResponse({ ok: false, erro: "metodo_nao_permitido" }, 405, { Allow: "POST" });
+  if (!pixConfigurado(env))
+    return jsonResponse({ ok: false, erro: "pix_nao_configurado" }, 503);
+
+  const { body, respostaErro } = await lerCorpoJson(request, MAX_BODY_BYTES);
+  if (respostaErro) return respostaErro;
+  const pedidoId = pedidoIdDoCorpo(body);
+  if (!pedidoId) return jsonResponse({ ok: false, erro: "pedido_id_invalido" }, 400);
+
+  const agoraMs = Date.now();
+  let registro;
+  try {
+    registro = await lerPedidoFirestore(pedidoId, env, { exigirAuth: true });
+  } catch {
+    return jsonResponse({ ok: false, erro: "firestore_indisponivel" }, 502);
+  }
+  if (!registro) return jsonResponse({ ok: false, erro: "pedido_nao_encontrado" }, 404);
+  let pedido = registro.dados;
+
+  if (pedido.status !== "aguardando_pagamento" && pedido.status !== "cancelado")
+    return jsonResponse(
+      { ok: false, erro: "status_invalido", statusAtual: pedido.status || null },
+      409
+    );
+  if (pedido.pagamento !== "pix" && pedido.formaPagamento !== "pix")
+    return jsonResponse({ ok: false, erro: "pagamento_nao_pix" }, 409);
+  if (!Number.isFinite(pedido.total) || Math.round(pedido.total) !== pedido.total || pedido.total <= 0)
+    return jsonResponse({ ok: false, erro: "total_invalido" }, 422);
+  if (!emailValido(resolverEmailCliente(pedido)))
+    return jsonResponse({ ok: false, erro: "email_invalido" }, 422);
+
+  const { expiraEmMs, expirado } = decidirExpiracaoPix(pedido, agoraMs);
+  const expiraEmFinalMs = expiraEmMs !== null ? expiraEmMs : agoraMs + PIX_EXPIRACAO_APP_MS;
+
+  // Já existe cobrança: consulta o MP e reaproveita/sincroniza em vez de
+  // criar outra (inclusive resgatar pedido expirado que pagou).
+  if (pedido.pagamentoId) {
+    let pagamento;
+    try {
+      pagamento = await consultarPagamentoMercadoPago(String(pedido.pagamentoId), env);
+    } catch {
+      return jsonResponse({ ok: false, erro: "mercado_pago_indisponivel" }, 502);
+    }
+    try {
+      const sync = await sincronizarPedidoComPagamento({
+        pedidoId,
+        pedido,
+        pagamento,
+        env,
+        agoraMs,
+      });
+      pedido = sync.pedido;
+    } catch {
+      return jsonResponse({ ok: false, erro: "firestore_indisponivel" }, 502);
+    }
+    if (pedido.status === "aguardando" && pedido.pagamentoStatus === "pago")
+      return jsonResponse(dadosRespostaPix(pedidoId, pedido, pagamento, agoraMs), 200);
+    if (pedido.status === "cancelado") {
+      const recusado =
+        pedido.pagamentoStatus === "recusado" || pedido.pagamentoStatus === "cancelado";
+      return jsonResponse(
+        {
+          ok: false,
+          erro: recusado && !expirado ? "pagamento_recusado" : "pedido_expirado",
+          statusAtual: pedido.status,
+          pagamentoStatus: pedido.pagamentoStatus || null,
+        },
+        recusado && !expirado ? 409 : 410
+      );
+    }
+    if (expirado) {
+      try {
+        await expirarPedidoSeVencido({ pedidoId, pedido, env, agoraMs });
+      } catch {
+        return jsonResponse({ ok: false, erro: "firestore_indisponivel" }, 502);
+      }
+      return jsonResponse({ ok: false, erro: "pedido_expirado" }, 410);
+    }
+    // Pendente e dentro do prazo: devolve o mesmo QR.
+    return jsonResponse(dadosRespostaPix(pedidoId, pedido, pagamento, agoraMs), 200);
+  }
+
+  if (pedido.status === "cancelado")
+    return jsonResponse({ ok: false, erro: "pedido_cancelado" }, 410);
+  if (expirado) {
+    try {
+      await expirarPedidoSeVencido({ pedidoId, pedido, env, agoraMs });
+    } catch {
+      return jsonResponse({ ok: false, erro: "firestore_indisponivel" }, 502);
+    }
+    return jsonResponse({ ok: false, erro: "pedido_expirado" }, 410);
+  }
+
+  let pagamento;
+  try {
+    pagamento = await criarPagamentoMercadoPago(
+      montarPayloadPixMercadoPago({ pedidoId, pedido, agoraMs }),
+      pedidoId,
+      env
+    );
+  } catch (erro) {
+    return jsonResponse(
+      { ok: false, erro: (erro && erro.codigo) || "mercado_pago_indisponivel" },
+      502
+    );
+  }
+  if (!pagamento || pagamento.id === undefined || pagamento.id === null)
+    return jsonResponse({ ok: false, erro: "mercado_pago_indisponivel" }, 502);
+
+  // Salva a cobrança no pedido. Se gravar falhar, o QR ainda é devolvido:
+  // a cobrança existe e o webhook (external_reference) sincroniza depois.
+  pedido = {
+    ...pedido,
+    pagamentoId: String(pagamento.id),
+    pagamentoStatus: "pendente",
+    pixExpiraEmMs: expiraEmFinalMs,
+  };
+  try {
+    await atualizarPedidoFirestore(
+      pedidoId,
+      {
+        pagamentoId: pedido.pagamentoId,
+        pagamentoStatus: "pendente",
+        pixExpiraEmMs: expiraEmFinalMs,
+      },
+      env,
+      agoraMs
+    );
+  } catch {
+    console.log(`pix: nao salvou pagamentoId no pedido ${pedidoId} (webhook sincroniza)`);
+  }
+  // Pagamento já aprovado na criação (raro no Pix): sincroniza na hora.
+  if (pagamento.status === "approved") {
+    try {
+      const sync = await sincronizarPedidoComPagamento({
+        pedidoId,
+        pedido,
+        pagamento,
+        env,
+        agoraMs,
+      });
+      pedido = sync.pedido;
+    } catch {
+      console.log(`pix: sincronizacao imediata falhou para ${pedidoId} (webhook sincroniza)`);
+    }
+  }
+  return jsonResponse(dadosRespostaPix(pedidoId, pedido, pagamento, agoraMs), 200);
+}
+
+async function handlePixWebhook(request, env) {
+  if (request.method !== "POST")
+    return jsonResponse({ ok: false, erro: "metodo_nao_permitido" }, 405, { Allow: "POST" });
+  if (!pixConfigurado(env))
+    return jsonResponse({ ok: false, erro: "pix_nao_configurado" }, 503);
+
+  const url = new URL(request.url);
+  // Corpo é só dica de qual pagamento consultar; JSON inválido não impede
+  // usar a query. Nunca confiamos em status/valor vindos daqui.
+  let body = {};
+  try {
+    const raw = await request.text();
+    if (raw && raw.length <= 16384) body = JSON.parse(raw);
+  } catch {
+    body = {};
+  }
+  const evento = extrairEventoWebhookPix(body, url.searchParams);
+  const tipoPagamento =
+    !evento.tipo ||
+    evento.tipo === "payment" ||
+    evento.tipo === "payments" ||
+    evento.acao.startsWith("payment");
+  if (!tipoPagamento)
+    return jsonResponse({ ok: true, ignorado: true, motivo: "tipo_nao_pagamento" }, 200);
+  if (!evento.pagamentoId)
+    return jsonResponse({ ok: false, erro: "pagamento_id_invalido" }, 400);
+
+  let pagamento;
+  try {
+    pagamento = await consultarPagamentoMercadoPago(evento.pagamentoId, env);
+  } catch {
+    // 502 para o Mercado Pago reenviar a notificação depois.
+    return jsonResponse({ ok: false, erro: "mercado_pago_indisponivel" }, 502);
+  }
+  const pedidoId =
+    typeof pagamento.external_reference === "string"
+      ? pagamento.external_reference.trim()
+      : "";
+  if (!PEDIDO_ID_RE.test(pedidoId)) {
+    console.log("pix webhook: pagamento sem pedido conhecido, ignorado");
+    return jsonResponse({ ok: true, ignorado: true, motivo: "sem_pedido" }, 200);
+  }
+
+  const agoraMs = Date.now();
+  let registro;
+  try {
+    registro = await lerPedidoFirestore(pedidoId, env, { exigirAuth: true });
+  } catch {
+    return jsonResponse({ ok: false, erro: "firestore_indisponivel" }, 502);
+  }
+  if (!registro) {
+    console.log(`pix webhook: pedido ${pedidoId} nao encontrado, ignorado`);
+    return jsonResponse({ ok: true, ignorado: true, motivo: "pedido_nao_encontrado" }, 200);
+  }
+
+  try {
+    const sync = await sincronizarPedidoComPagamento({
+      pedidoId,
+      pedido: registro.dados,
+      pagamento,
+      env,
+      agoraMs,
+    });
+    if (sync.decisao.acao === "valor_divergente" || sync.decisao.acao === "metodo_invalido")
+      console.log(`pix webhook: ${sync.decisao.acao} no pedido ${pedidoId}, revisao manual`);
+    return jsonResponse(
+      {
+        ok: true,
+        pedidoId,
+        acao: sync.decisao.acao,
+        status: sync.pedido.status || null,
+        pagamentoStatus: sync.pedido.pagamentoStatus || null,
+      },
+      200
+    );
+  } catch {
+    // Gravar falhou: 502 para o MP reenviar (a sincronização é idempotente).
+    return jsonResponse({ ok: false, erro: "firestore_indisponivel" }, 502);
+  }
+}
+
+async function handlePixStatus(request, env) {
+  if (request.method !== "GET" && request.method !== "POST")
+    return jsonResponse({ ok: false, erro: "metodo_nao_permitido" }, 405, {
+      Allow: "GET, POST",
+    });
+  const url = new URL(request.url);
+  let pedidoId = (url.searchParams.get("pedidoId") || "").trim();
+  if (!pedidoId && request.method === "POST") {
+    const { body, respostaErro } = await lerCorpoJson(request, MAX_BODY_BYTES);
+    if (respostaErro) return respostaErro;
+    pedidoId = pedidoIdDoCorpo(body);
+  }
+  if (!PEDIDO_ID_RE.test(pedidoId))
+    return jsonResponse({ ok: false, erro: "pedido_id_invalido" }, 400);
+
+  const agoraMs = Date.now();
+  let registro;
+  try {
+    registro = await lerPedidoFirestore(pedidoId, env);
+  } catch {
+    return jsonResponse({ ok: false, erro: "firestore_indisponivel" }, 502);
+  }
+  if (!registro) return jsonResponse({ ok: false, erro: "pedido_nao_encontrado" }, 404);
+  let pedido = registro.dados;
+  let pagamento = null;
+  let consultaMpFalhou = false;
+
+  // Sincroniza com o MP quando há cobrança em aberto (pega pagamento que o
+  // webhook ainda não trouxe, inclusive depois da expiração do app).
+  if (
+    pedido.pagamentoId &&
+    pedido.pagamentoStatus !== "pago" &&
+    (pedido.status === "aguardando_pagamento" || pedido.status === "cancelado") &&
+    pixConfigurado(env)
+  ) {
+    try {
+      pagamento = await consultarPagamentoMercadoPago(String(pedido.pagamentoId), env);
+      const sync = await sincronizarPedidoComPagamento({
+        pedidoId,
+        pedido,
+        pagamento,
+        env,
+        agoraMs,
+      });
+      pedido = sync.pedido;
+    } catch {
+      // Status continua respondendo com o que tem; o próximo polling tenta
+      // de novo. Só não expira sem saber se pagou (abaixo).
+      consultaMpFalhou = true;
+      console.log(`pix status: sincronizacao falhou para ${pedidoId}`);
+    }
+  }
+
+  if (
+    pedido.status === "aguardando_pagamento" &&
+    decidirExpiracaoPix(pedido, agoraMs).expirado &&
+    parseContaServico(env) &&
+    !consultaMpFalhou
+  ) {
+    try {
+      const resultado = await expirarPedidoSeVencido({ pedidoId, pedido, env, agoraMs });
+      pedido = resultado.pedido;
+    } catch {
+      console.log(`pix status: expiracao falhou para ${pedidoId}`);
+    }
+  }
+
+  return jsonResponse(
+    { ...dadosRespostaPix(pedidoId, pedido, pagamento, agoraMs), pixDisponivel: pixConfigurado(env) },
+    200
+  );
+}
+
+// ---------------------------------------------------------------------------
 // Push automático por horário (Cron Trigger a cada 5 min, ver wrangler.toml).
 //
 // O cron roda o dia todo; quem decide se é hora de avisar é este código, pelo
@@ -141,10 +1268,7 @@ export function montarPayload(dados) {
 // daquele dia é pulado (melhor pular do que avisar atrasado/duplicado).
 // ---------------------------------------------------------------------------
 
-const FIRESTORE_CONFIG_URL =
-  "https://firestore.googleapis.com/v1/projects/gen-lang-client-0007053652" +
-  "/databases/ai-studio-44c20e01-5845-4ebe-9b23-879498db07e2" +
-  "/documents/cardapio_produtos/config-loja";
+const FIRESTORE_CONFIG_URL = `${FIRESTORE_DOCUMENTS_URL}/cardapio_produtos/config-loja`;
 
 const CONFIG_PADRAO = {
   storeName: "Casa do Lanche",
@@ -349,16 +1473,30 @@ async function lerConfigLoja() {
 }
 
 async function handleScheduled(event, env) {
-  const agora = partesSaoPaulo(new Date(event.scheduledTime || Date.now()));
-  const config = await lerConfigLoja();
-  if (!config) {
-    console.log("push horario: config indisponivel, nada enviado");
-    return;
+  const agoraMs = event.scheduledTime || Date.now();
+  // Push de horário e expiração do Pix são independentes: um falhar não
+  // pode impedir o outro neste ciclo do cron.
+  try {
+    const agora = partesSaoPaulo(new Date(agoraMs));
+    const config = await lerConfigLoja();
+    if (!config) {
+      console.log("push horario: config indisponivel, nada enviado");
+    } else {
+      const tipos = decidirAvisosHorario(config, agora);
+      for (const tipo of tipos) {
+        const r = await enviarPush(montarPayloadHorario(tipo, config, agora), env);
+        console.log(`push horario ${tipo}:`, JSON.stringify(r));
+      }
+    }
+  } catch (erro) {
+    console.log("push horario: erro inesperado:", erro && erro.message);
   }
-  const tipos = decidirAvisosHorario(config, agora);
-  for (const tipo of tipos) {
-    const r = await enviarPush(montarPayloadHorario(tipo, config, agora), env);
-    console.log(`push horario ${tipo}:`, JSON.stringify(r));
+  try {
+    const resultado = await expirarPedidosPixVencidos(env, agoraMs);
+    if (resultado.expirados)
+      console.log(`pix cron: ${resultado.expirados} pedido(s) expirado(s)`);
+  } catch (erro) {
+    console.log("pix cron: erro inesperado:", erro && erro.message);
   }
 }
 
@@ -408,13 +1546,20 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.pathname === "/notify") return handleNotify(request, env);
+    if (url.pathname === "/pix/criar") return handlePixCriar(request, env);
+    if (url.pathname === "/pix/webhook") return handlePixWebhook(request, env);
+    if (url.pathname === "/pix/status") return handlePixStatus(request, env);
+    if (url.pathname === "/pix/config") return handlePixConfig(request, env);
+    if (url.pathname.startsWith("/pix/"))
+      return jsonResponse({ ok: false, erro: "rota_nao_encontrada" }, 404);
     // Todo o resto (páginas, manifest, sw.js, APKs) continua como asset
     // estático, servido exatamente como antes.
     if (env && env.ASSETS) return env.ASSETS.fetch(request);
     return new Response("Not found", { status: 404 });
   },
   // Cron Trigger (wrangler.toml): push automático de abertura/quase
-  // fechando/fechamento para os clientes, conforme a config da loja.
+  // fechando/fechamento para os clientes, conforme a config da loja, e
+  // expiração dos pedidos Pix aguardando_pagamento vencidos (15 min).
   async scheduled(event, env, ctx) {
     ctx.waitUntil(handleScheduled(event, env));
   },

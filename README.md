@@ -23,12 +23,16 @@ seção "Mais vendidos" (marcada no Admin) e pode instalar como app (PWA:
 Admin avisa estoque baixo (≤5) e esgotados.
 Pedidos entram pelo próprio cardápio (coleção `pedidos` no Firestore) e o
 cliente acompanha o status na página; WhatsApp (98) 98449-2232 continua como
-alternativa/contato. Pagamento por enquanto só em dinheiro (com troco opcional).
+alternativa/contato. Pagamento em dinheiro (com troco opcional) ou Pix via
+Mercado Pago (ver seção "Pagamento Pix" abaixo).
 Imagens meramente ilustrativas.
 
 ## Sistema de pedidos (cliente + Admin + entregador)
 
-Fluxo de status: `aguardando` (cliente enviou) → `aceito` (Admin aceitou,
+Fluxo de status: pedido em dinheiro nasce `aguardando`; pedido Pix nasce
+`aguardando_pagamento` e **só vira `aguardando` (aparecendo no Admin) depois
+que o Mercado Pago confirma o pagamento** — sem pagar em 15 minutos, vira
+`cancelado` e o Admin nunca vê. Depois: `aguardando` (cliente enviou) → `aceito` (Admin aceitou,
 preparando) → `pronto` (Admin clicou "Pedido pronto"; entrega fica disponível
 para o entregador, retirada aguarda o cliente) → `saiu` (entregador aceitou o
 pedido, um por um) → `entregue`. Admin pode recusar (`recusado`) com motivo
@@ -67,9 +71,13 @@ service cloud.firestore {
       // Só Admin e entregador listam todos os pedidos.
       allow list: if request.auth != null
         && request.auth.token.email in ['topjogosc@gmail.com', 'ENTREGADOR_EMAIL_AQUI'];
-      // Cliente cria o pedido (sem login), sempre começando como "aguardando".
-      allow create: if request.resource.data.status == 'aguardando'
-        && request.resource.data.pagamento == 'dinheiro'
+      // Cliente cria o pedido (sem login): dinheiro começa "aguardando"
+      // (cai no Admin na hora); Pix começa "aguardando_pagamento" (oculto
+      // do Admin até o Mercado Pago confirmar e o Worker liberar).
+      allow create: if ((request.resource.data.status == 'aguardando'
+          && request.resource.data.pagamento == 'dinheiro')
+        || (request.resource.data.status == 'aguardando_pagamento'
+          && request.resource.data.pagamento == 'pix'))
         && request.resource.data.itens is list
         && request.resource.data.itens.size() > 0
         && request.resource.data.itens.size() <= 50
@@ -214,3 +222,62 @@ eventos e textos acima, para as tags acima — não dá para mandar texto
 livre nem para outra pessoa). Para o tamanho do negócio o risco é
 aceito; a mitigação futura, se um dia incomodar, é exigir um token no
 endpoint (ou validar o pedido no Firestore antes de enviar).
+
+
+## Pagamento Pix (Mercado Pago)
+
+Cliente escolhe Dinheiro ou Pix na sacola. Dinheiro: fluxo de sempre, cai no
+Admin na hora. Pix: o pedido nasce `aguardando_pagamento` (**invisível** no
+Admin e no entregador, sem push de pedido novo), o Worker gera a cobrança no
+Mercado Pago (QR Code + copia e cola, tela igual ao modelo aprovado) e o
+cliente tem **15 minutos** para pagar. O Mercado Pago avisa o Worker
+(webhook), o Worker **confere o pagamento direto na API do Mercado Pago**
+(nunca confia só no aviso) e só então o pedido vira `aguardando` com selo
+**"Pago no Pix ✅"**, disparando o push de pedido novo no Admin e o de
+"Pagamento confirmado" no cliente. Não pagou em 15 minutos: o pedido vira
+`cancelado` sozinho (cron de 5 min + consulta de status) e o Admin nunca vê.
+Se o pagamento cair atrasado depois do cancelamento, o pedido é resgatado
+(dinheiro recebido não se perde). No entregador, pedido Pix mostra
+"Pago no Pix ✅ — não receber nada". O cliente informa um e-mail no Pix
+(exigência do Mercado Pago para o comprovante).
+
+Endpoints do Worker: `GET /pix/config` (a tela só habilita o Pix se os
+segredos estiverem cadastrados; sem eles, "Pix em breve" e o dinheiro segue
+normal), `POST /pix/criar`, `POST /pix/status` (botão "Já paguei" + polling)
+e `POST /pix/webhook`. O valor cobrado é sempre o `total` do pedido lido no
+Firestore, nunca um valor vindo do navegador.
+
+### Configurar o Mercado Pago (uma única vez)
+
+1. Tenha uma conta no **Mercado Pago** com **chave Pix cadastrada** (sem
+   chave Pix, a cobrança não gera).
+2. Acesse **Mercado Pago Developers → Suas integrações → Criar aplicação**
+   (nome: Casa do Lanche; solução: Checkout API / pagamentos online).
+3. Na aplicação, abra **Credenciais de produção** e copie o
+   **Access Token** (começa com `APP_USR-`). Ele é secreto: não cole em
+   código, no GitHub nem em chat.
+4. No **Cloudflare** → **Workers & Pages** → **cardapio-casa-do-lanche** →
+   **Settings** → **Variables and Secrets** → **Add**: tipo **Secret**,
+   nome exatamente `MERCADO_PAGO_ACCESS_TOKEN`, valor = Access Token copiado.
+5. Ainda no Cloudflare, cadastre outro **Secret** chamado exatamente
+   `FIREBASE_SERVICE_ACCOUNT_JSON`, com o conteúdo inteiro do arquivo JSON
+   da conta de serviço do Firebase (o mesmo arquivo baixado em Firebase
+   Console → Configurações do projeto → Contas de serviço → Gerar nova chave
+   privada). É com ele que o Worker marca o pedido como pago no Firestore.
+   Não cole esse arquivo em código, no GitHub nem em chat.
+6. No **Mercado Pago Developers → sua aplicação → Webhooks** (Notificações),
+   cadastre a URL de produção:
+   `https://cardapio-casa-do-lanche.kevennathy.workers.dev/pix/webhook`
+   e marque o evento **Pagamentos** (`payment`). Salve.
+7. Confira a **regra do Firestore** atualizada (bloco `pedidos` acima):
+   ela precisa aceitar a criação `aguardando_pagamento` + `pix`. Sem isso,
+   o pedido Pix não grava.
+8. Teste: faça um pedido Pix pequeno pelo app, pague, e confira que ele só
+   aparece no Admin **depois** do pagamento, com o selo "Pago no Pix ✅".
+   A taxa do Mercado Pago por Pix recebido é descontada pela plataforma
+   conforme o plano da conta.
+
+> Observação: a cobrança no Mercado Pago é criada com expiração de 30 min
+> (mínimo que a API pode exigir), mas o prazo que vale no app é 15 min —
+> passado isso o pedido é cancelado aqui; se o cliente pagar depois, o
+> pedido é resgatado e liberado normalmente.
