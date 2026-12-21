@@ -498,6 +498,25 @@
     min-height:60px;font-size:1.08rem;box-shadow:0 12px 24px rgba(22,163,74,.32)}
   .myorder .acts button{border-radius:20px;background:#fff;min-height:60px}
   .myorder-empty{border:0;border-radius:28px}
+  /* Meus pedidos: lista (em andamento + histórico) */
+  .orders-sec{font-size:1.05rem;font-weight:900;margin:18px 0 10px}
+  .order-card{display:flex;align-items:center;gap:14px;width:100%;text-align:left;
+    background:#fff;border:0;border-radius:24px;box-shadow:var(--shadow);
+    padding:16px 18px;margin-bottom:12px;cursor:pointer;color:var(--ink)}
+  .order-card .oc-ico{flex:none;width:52px;height:52px;border-radius:50%;
+    background:#fff3cf;display:grid;place-items:center;font-size:1.35rem}
+  .order-card .oc-main{flex:1;min-width:0}
+  .order-card .oc-num{font-weight:900;font-size:1.05rem}
+  .order-card .oc-status{font-weight:800;color:#8a5a00}
+  .order-card .oc-meta{color:var(--muted);font-size:.9rem;margin-top:2px;
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .order-card .oc-total{font-weight:900;white-space:nowrap}
+  .order-card .oc-chev{color:var(--muted);font-size:1.3rem;font-weight:900}
+  .order-card.finished{opacity:.75}
+  .order-card .oc-pay{border:0;border-radius:14px;background:var(--accent);
+    color:var(--ink);font-weight:900;padding:10px 14px;white-space:nowrap}
+  .orders-back{border:0;background:#fff;border-radius:16px;box-shadow:var(--shadow);
+    font-weight:900;padding:12px 18px;margin:0 0 14px;color:var(--ink)}
 
   /* Meus dados */
   #profilePanel{background:transparent;border:0;box-shadow:none;max-width:760px;padding:8px 18px 24px}
@@ -675,7 +694,10 @@
     <button type="button" class="clear hidden" id="searchClear">Limpar</button>
   </div>
   <section class="myorder" id="myOrder" aria-live="polite">
-    <div class="myorder-head"><h2>Meu pedido</h2><span class="num" id="myOrderNum"></span></div>
+    <div class="myorder-head"><h2 id="myOrdersTitle">Meus pedidos</h2><span class="num hidden" id="myOrderNum"></span></div>
+    <div id="ordersList"></div>
+    <div id="orderDetail" class="hidden">
+    <button type="button" class="orders-back hidden" id="ordersBackBtn">← Meus pedidos</button>
     <p class="subtitle" id="myOrderStatus">Acompanhe o status do seu pedido em tempo real.</p>
     <div class="pix-paid-banner hidden" id="pixPaidBanner" role="status">✅ Pagamento Pix confirmado! Seu pedido foi enviado para a loja.</div>
     <div class="pix-actions hidden" id="myOrderPixActions"></div>
@@ -685,11 +707,12 @@
       <a id="myOrderWhats" href="https://wa.me/5598984492232" target="_blank" rel="noopener">💬 Falar no WhatsApp</a>
       <button type="button" id="myOrderClose">🏠 Voltar ao início</button>
     </div>
+    </div>
   </section>
   <section class="myorder-empty" id="myOrderEmpty" aria-live="polite">
     <div class="big" aria-hidden="true">🧾</div>
     <h2>Nenhum pedido ainda</h2>
-    <p>Quando você enviar um pedido, o status dele aparece aqui em tempo real.</p>
+    <p>Quando você enviar um pedido, o status dele aparece aqui em tempo real. Se fizer mais de um, todos ficam listados aqui.</p>
     <button type="button" data-goto="inicio">🏠 Ver o cardápio</button>
   </section>
   <div class="layout">
@@ -876,7 +899,7 @@
   <button type="button" class="tab-btn on" data-tab="inicio" aria-current="page"><span class="ico" aria-hidden="true">🏠</span>Início</button>
   <button type="button" class="tab-btn" data-tab="favoritos"><span class="ico" aria-hidden="true">❤️</span>Favoritos</button>
   <button type="button" class="tab-btn" data-tab="sacola" id="tabBagBtn" aria-label="Sacola"><span class="ico" aria-hidden="true">🛒</span>Sacola<span class="tab-badge hidden" id="tabBagBadge">0</span></button>
-  <button type="button" class="tab-btn" data-tab="pedido" id="tabOrderBtn"><span class="ico" aria-hidden="true">🧾</span>Meu pedido<span class="tab-dot hidden" id="tabOrderDot"></span></button>
+  <button type="button" class="tab-btn" data-tab="pedido" id="tabOrderBtn" aria-label="Meus pedidos"><span class="ico" aria-hidden="true">🧾</span>Meus pedidos<span class="tab-badge hidden" id="tabOrderBadge">0</span></button>
   <button type="button" class="tab-btn" data-tab="dados"><span class="ico" aria-hidden="true">👤</span>Meus dados</button>
 </nav>
 
@@ -1017,9 +1040,14 @@
     } else if(name === "sacola"){
       refreshHours(); render();
     } else if(name === "pedido"){
-      var last = loadLastOrder();
-      if(last) pushTagPedido(last.id);
-      if(last && window.__casaDoLancheWatchOrder) window.__casaDoLancheWatchOrder(last.id);
+      // Lista todos os pedidos salvos; detalhe só quando o cliente abre um
+      // (ou quando só existe um). Listeners acompanham os últimos 10.
+      var metas = loadOrdersMeta();
+      if(metas.length === 1) openOrderDetail(metas[0].id, false);
+      else { orderView = "list"; renderOrdersList(); }
+      watchAllOrders();
+      var recentActive = mostRecentActiveOrderId();
+      if(recentActive) pushTagPedido(recentActive);
     } else if(name === "dados"){
       applyProfile();
       $("profileMsg").classList.remove("on");
@@ -1590,8 +1618,196 @@
   });
   applyProfile();
 
-  /* ----- meu pedido: status em tempo real ----- */
-  var ORDER_KEY = "casaDoLancheUltimoPedido";
+  /* ----- meus pedidos: status em tempo real (vários ao mesmo tempo) -----
+     A lista de pedidos do cliente fica SÓ no cache local deste aparelho
+     (ids + número + data + último status/total conhecidos). Cada pedido
+     ativo tem seu próprio listener no Firestore (últimos 10 salvos).
+     Push: a tag pedido_id do OneSignal é chave-valor única, então ela
+     aponta para o pedido em andamento mais recente; pedidos anteriores
+     em andamento não recebem push de status (limitação documentada —
+     resolver exigiria external id do cliente + filtro no Worker). */
+  var ORDER_KEY = "casaDoLancheUltimoPedido"; // legado: pedido mais recente
+  var ORDERS_KEY = "casaDoLancheMeusPedidos";
+  var ACTIVE_STATUS = ["aguardando_pagamento","aguardando","aceito","pronto","saiu"];
+  var ordersData = {};      // id -> documento completo (listener/otimista)
+  var selectedOrderId = null;
+  var orderView = "list";   // "list" | "detail"
+  function isActiveStatus(st){ return ACTIVE_STATUS.indexOf(st) >= 0; }
+  function loadOrdersMeta(){
+    var list = [];
+    try { list = JSON.parse(window.localStorage.getItem(ORDERS_KEY) || "[]") || []; }
+    catch(e) { list = []; }
+    if(!Array.isArray(list)) list = [];
+    list = list.filter(function(m){ return m && m.id; });
+    if(!list.length){
+      // Migração: pedido único salvo pela versão anterior vira item da lista.
+      var last = null;
+      try { last = JSON.parse(window.localStorage.getItem(ORDER_KEY) || "null"); }
+      catch(e) {}
+      if(last && last.id){
+        list = [{id:last.id, numero:last.numero || "",
+                 expiraEmMs:last.expiraEmMs || null, criadoEmMs:Date.now()}];
+        saveOrdersMeta(list);
+      }
+    }
+    return list;
+  }
+  function saveOrdersMeta(list){
+    try { window.localStorage.setItem(ORDERS_KEY, JSON.stringify(list.slice(0, 20))); }
+    catch(e) {}
+  }
+  function upsertOrderMeta(id, fields, moveToFront){
+    if(!id) return;
+    var list = loadOrdersMeta();
+    var found = null;
+    list = list.filter(function(m){
+      if(m.id === id){ found = m; return false; } return true;
+    });
+    var meta = found || {id:id, criadoEmMs:Date.now()};
+    Object.keys(fields || {}).forEach(function(k){
+      if(fields[k] != null && fields[k] !== "") meta[k] = fields[k];
+    });
+    if(moveToFront || !found) list.unshift(meta);
+    else {
+      // Mantém a posição original ao só atualizar status/expiração.
+      var orig = loadOrdersMeta().findIndex(function(m){ return m.id === id; });
+      list.splice(Math.max(0, Math.min(orig, list.length)), 0, meta);
+    }
+    saveOrdersMeta(list);
+  }
+  function orderMeta(id){
+    return loadOrdersMeta().filter(function(m){ return m.id === id; })[0] || null;
+  }
+  function mergedOrder(meta){
+    var o = Object.assign({}, meta, ordersData[meta.id] || {});
+    o.id = meta.id;
+    if(!o.numero) o.numero = meta.numero || "";
+    return o;
+  }
+  function mostRecentActiveOrderId(){
+    var metas = loadOrdersMeta();
+    for(var i = 0; i < metas.length; i++){
+      var o = mergedOrder(metas[i]);
+      if(isActiveStatus(o.status)) return metas[i].id;
+    }
+    return metas.length ? metas[0].id : null;
+  }
+  function updateOrdersBadge(){
+    var n = loadOrdersMeta().filter(function(m){
+      return isActiveStatus(mergedOrder(m).status);
+    }).length;
+    var badge = $("tabOrderBadge");
+    badge.textContent = n > 9 ? "9+" : String(n);
+    badge.classList.toggle("hidden", n === 0);
+    $("tabOrderBtn").setAttribute("aria-label",
+      n ? "Meus pedidos, " + n + " em andamento" : "Meus pedidos");
+  }
+  function watchAllOrders(){
+    var ids = loadOrdersMeta().slice(0, 10).map(function(m){ return m.id; });
+    if(selectedOrderId && ids.indexOf(selectedOrderId) < 0)
+      ids = [selectedOrderId].concat(ids).slice(0, 10);
+    if(window.__casaDoLancheWatchOrders) window.__casaDoLancheWatchOrders(ids);
+    else if(ids.length && window.__casaDoLancheWatchOrder)
+      window.__casaDoLancheWatchOrder(ids[0]);
+  }
+  function shortStatus(o){
+    var map = {
+      aguardando_pagamento:"💠 Aguardando pagamento Pix",
+      aguardando:"⏳ Aguardando confirmação",
+      aceito:"👨‍🍳 Preparando",
+      pronto:o.tipo === "retirada" ? "✅ Pronto para retirada" : "✅ Pronto",
+      saiu:"🛵 Saiu para entrega",
+      entregue:o.tipo === "retirada" ? "🎉 Retirado" : "🎉 Entregue",
+      recusado:"❌ Recusado",
+      cancelado:"⌛ Pix expirado"
+    };
+    return map[o.status] || "⏳ Aguardando confirmação";
+  }
+  function fmtOrderWhen(ms){
+    if(!ms) return "";
+    var d = new Date(Number(ms));
+    if(isNaN(d.getTime())) return "";
+    var hoje = new Date();
+    var mesmoDia = d.getDate() === hoje.getDate() &&
+      d.getMonth() === hoje.getMonth() && d.getFullYear() === hoje.getFullYear();
+    var hora = ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2);
+    return mesmoDia ? "hoje às " + hora
+      : ("0" + d.getDate()).slice(-2) + "/" + ("0" + (d.getMonth()+1)).slice(-2) +
+        " às " + hora;
+  }
+  function orderCardHtml(o, finished){
+    var itens = (o.itens || []).map(function(it){
+      return it.qtd + "x " + it.nome;
+    }).join(", ");
+    var meta = [fmtOrderWhen(o.criadoEmMs), itens,
+      o.pagamento === "pix" ? "Pix" : o.pagamento === "dinheiro" ? "Dinheiro" : ""]
+      .filter(Boolean).join(" · ");
+    return "<div class='order-card" + (finished ? " finished" : "") +
+      "' role='button' tabindex='0' data-open-order='" + esc(o.id) + "'>" +
+      "<span class='oc-ico'>" + (o.status === "aguardando_pagamento" ? "💠" :
+        finished ? "🧾" : "🛵") + "</span>" +
+      "<span class='oc-main'><span class='oc-num'>#" + esc(o.numero || "—") +
+      "</span> <span class='oc-status'>" + esc(shortStatus(o)) + "</span>" +
+      (meta ? "<span class='oc-meta' style='display:block'>" + esc(meta) + "</span>" : "") +
+      "</span>" +
+      (o.status === "aguardando_pagamento"
+        ? "<button type='button' class='oc-pay' data-pix-pay-now='" + esc(o.id) +
+          "'>💠 Pagar agora</button>"
+        : "<span class='oc-total'>" + (o.total != null ? money(o.total) : "") + "</span>") +
+      "<span class='oc-chev'>›</span></div>";
+  }
+  function renderOrdersList(){
+    var metas = loadOrdersMeta();
+    var listEl = $("ordersList");
+    if(!metas.length){
+      $("myOrder").classList.remove("has-order");
+      $("myOrderEmpty").classList.remove("hidden");
+      listEl.innerHTML = "";
+      updateOrdersBadge();
+      return;
+    }
+    $("myOrder").classList.add("has-order");
+    $("myOrderEmpty").classList.add("hidden");
+    var orders = metas.map(mergedOrder);
+    var active = orders.filter(function(o){ return isActiveStatus(o.status); });
+    var finished = orders.filter(function(o){ return !isActiveStatus(o.status); })
+      .slice(0, 10);
+    var html = "";
+    if(active.length)
+      html += "<h3 class='orders-sec'>Em andamento (" + active.length + ")</h3>" +
+        active.map(function(o){ return orderCardHtml(o, false); }).join("");
+    if(finished.length)
+      html += "<h3 class='orders-sec'>Histórico recente</h3>" +
+        finished.map(function(o){ return orderCardHtml(o, true); }).join("");
+    listEl.innerHTML = html;
+    listEl.classList.toggle("hidden", orderView !== "list");
+    $("orderDetail").classList.toggle("hidden", orderView !== "detail");
+    $("myOrderNum").classList.toggle("hidden", orderView !== "detail");
+    $("myOrdersTitle").textContent = orderView === "detail" ? "Meu pedido" : "Meus pedidos";
+    $("ordersBackBtn").classList.toggle("hidden", metas.length < 2);
+    updateOrdersBadge();
+  }
+  function openOrderDetail(id, scroll){
+    if(!id) return;
+    selectedOrderId = id;
+    orderView = "detail";
+    var meta = orderMeta(id);
+    if(meta) renderMyOrder(mergedOrder(meta), true);
+    renderOrdersList();
+    watchAllOrders();
+    if(scroll !== false) window.scrollTo(0, 0);
+  }
+  document.addEventListener("click", function(e){
+    var pay = e.target.closest("[data-pix-pay-now]");
+    if(pay) return; // handler do Pix cuida (e não abre o detalhe)
+    var card = e.target.closest("[data-open-order]");
+    if(card) openOrderDetail(card.getAttribute("data-open-order"));
+  });
+  document.addEventListener("keydown", function(e){
+    if(e.key !== "Enter" && e.key !== " ") return;
+    var card = e.target.closest && e.target.closest("[data-open-order]");
+    if(card){ e.preventDefault(); openOrderDetail(card.getAttribute("data-open-order")); }
+  });
   var STATUS_FLOW = [
     {id:"aguardando", label:"Pedido recebido", icon:"✓", desc:"A loja recebeu seu pedido e já vai confirmar."},
     {id:"aceito", label:"Preparando", icon:"👨‍🍳", desc:"Seu lanche está sendo preparado."},
@@ -1623,17 +1839,25 @@
     var m = map[o.status] || map.aguardando;
     return {title:m[0], text:m[1]};
   }
-  function renderMyOrder(o){
+  function renderMyOrder(o, forceDetail){
     if(!o) return;
     handleOrderUpdateForPix(o);
-    if(o.id && o.status !== "entregue" && o.status !== "recusado" &&
-       o.status !== "cancelado") pushTagPedido(o.id);
+    if(o.id){
+      ordersData[o.id] = Object.assign({}, ordersData[o.id] || {}, o);
+      o = ordersData[o.id];
+      upsertOrderMeta(o.id, {numero:o.numero, status:o.status, total:o.total,
+        tipo:o.tipo, pagamento:o.pagamento, criadoEmMs:o.criadoEmMs}, false);
+      // Push só do pedido em andamento mais recente (tag única do OneSignal).
+      if(o.id === mostRecentActiveOrderId() && isActiveStatus(o.status))
+        pushTagPedido(o.id);
+    }
+    renderOrdersList();
+    // Atualização de outro pedido não rouba o detalhe aberto.
+    if(!forceDetail && orderView === "detail" && selectedOrderId &&
+       o.id !== selectedOrderId) return;
+    if(!selectedOrderId) selectedOrderId = o.id;
+    if(orderView !== "detail" && !forceDetail) return;
     $("myOrder").classList.remove("hidden");
-    $("myOrder").classList.add("has-order");
-    $("myOrderEmpty").classList.add("hidden");
-    // Dot ativo também em aguardando_pagamento e cancelado (precisa de ação).
-    $("tabOrderDot").classList.toggle("hidden",
-      o.status === "entregue" || o.status === "recusado");
     $("pixPaidBanner").classList.toggle("hidden",
       !(pixPaidBannerId && o.id === pixPaidBannerId &&
         o.status !== "recusado" && o.status !== "cancelado"));
@@ -1738,19 +1962,31 @@
     } catch(e) {}
   }
   function saveLastOrder(id, numero, extra){
+    // Novo pedido entra na lista (na frente) e vira o "último" legado.
+    var fields = {numero:numero};
+    if(extra && extra.expiraEmMs) fields.expiraEmMs = extra.expiraEmMs;
+    upsertOrderMeta(id, fields, !!(extra && extra.novo));
     try {
       var prev = loadLastOrder() || {};
-      var data = {id:id, numero:numero || prev.numero || ""};
-      var exp = extra && extra.expiraEmMs ? extra.expiraEmMs
-        : (prev.id === id ? prev.expiraEmMs : null);
-      if(exp) data.expiraEmMs = exp;
-      window.localStorage.setItem(ORDER_KEY, JSON.stringify(data));
+      if(!extra || extra.novo || prev.id === id){
+        var meta = orderMeta(id) || {};
+        var data = {id:id, numero:numero || meta.numero || prev.numero || ""};
+        var exp = (extra && extra.expiraEmMs) || meta.expiraEmMs ||
+          (prev.id === id ? prev.expiraEmMs : null);
+        if(exp) data.expiraEmMs = exp;
+        window.localStorage.setItem(ORDER_KEY, JSON.stringify(data));
+      }
     } catch(e) {}
+    renderOrdersList();
   }
   function loadLastOrder(){
     try { return JSON.parse(window.localStorage.getItem(ORDER_KEY) || "null"); } catch(e) { return null; }
   }
-  if(loadLastOrder()) $("tabOrderDot").classList.remove("hidden");
+  $("ordersBackBtn").addEventListener("click", function(){
+    orderView = "list"; renderOrdersList(); window.scrollTo(0, 0);
+  });
+  renderOrdersList();
+  watchAllOrders();
   $("myOrderClose").addEventListener("click", function(){ showTab("inicio"); });
 
   /* ----- checkout -> sistema de pedidos (WhatsApp como alternativa) ----- */
@@ -1916,15 +2152,17 @@
       throw err;
     }).then(function(res){
       sendingOrder = false;
-      saveLastOrder(res.id, res.numero);
+      saveLastOrder(res.id, res.numero, {novo:true});
+      selectedOrderId = res.id;
+      orderView = "detail";
       pushTagPedido(res.id);
-      if(window.__casaDoLancheWatchOrder) window.__casaDoLancheWatchOrder(res.id);
+      watchAllOrders();
       if(isPix){
         // Pix não pago fica oculto da loja: nada de push pedido_novo agora.
         // A sacola só limpa quando a cobrança é gerada (ou o Pix é pago),
         // para o cliente não perder os itens se a geração falhar.
         pixCartPendingClear = true;
-        renderMyOrder(Object.assign({}, order, {id:res.id, numero:res.numero}));
+        renderMyOrder(Object.assign({}, order, {id:res.id, numero:res.numero}), true);
         openPixScreen(res.id, {numero:res.numero, total:order.total});
         render();
         return;
@@ -1932,8 +2170,9 @@
       notifyPush({evento:"pedido_novo", pedidoId:res.id, numero:res.numero});
       cart = {};
       render();
-      renderMyOrder(Object.assign({}, order, {id:res.id, numero:res.numero}));
+      renderMyOrder(Object.assign({}, order, {id:res.id, numero:res.numero}), true);
       showTab("pedido");
+      openOrderDetail(res.id, false);
     }).catch(function(err){
       sendingOrder = false;
       render();
@@ -2023,6 +2262,8 @@
     if(exp) return Number(exp) || null;
     if(pixState && o.id && pixState.pedidoId === o.id && pixState.expiraEmMs)
       return pixState.expiraEmMs;
+    var meta = o.id ? orderMeta(o.id) : null;
+    if(meta && meta.expiraEmMs) return Number(meta.expiraEmMs) || null;
     var last = loadLastOrder();
     if(last && o.id && last.id === o.id && last.expiraEmMs)
       return Number(last.expiraEmMs) || null;
@@ -2061,10 +2302,10 @@
       }
     }
     var myEl = $("myOrderPixCountdown");
-    if(myEl){
-      var last = loadLastOrder();
-      if(last && last.expiraEmMs)
-        myEl.textContent = fmtCountdown(last.expiraEmMs - Date.now());
+    if(myEl && selectedOrderId){
+      var meta = orderMeta(selectedOrderId);
+      var expMs = meta && meta.expiraEmMs;
+      if(expMs) myEl.textContent = fmtCountdown(expMs - Date.now());
     }
   }
   function startPixPoll(){
@@ -2191,9 +2432,11 @@
       render();
     }
     closePixScreen(false);
+    selectedOrderId = pixState.pedidoId;
+    orderView = "detail";
     showTab("pedido");
+    openOrderDetail(pixState.pedidoId, false);
     $("pixPaidBanner").classList.remove("hidden");
-    $("tabOrderDot").classList.remove("hidden");
   }
   function onPixExpiredScreen(){
     pixExpiredShown = true;
@@ -2221,14 +2464,15 @@
   }
   function openPixScreen(pedidoId, info){
     info = info || {};
-    var last = loadLastOrder();
+    var meta = orderMeta(pedidoId) || {};
+    var known = ordersData[pedidoId] || {};
     pixState = {
       pedidoId: pedidoId,
-      numero: info.numero || (last && last.id === pedidoId ? last.numero : ""),
-      total: info.total != null ? info.total : null,
+      numero: info.numero || known.numero || meta.numero || "",
+      total: info.total != null ? info.total
+        : (known.total != null ? known.total : (meta.total != null ? meta.total : null)),
       qrCode: "",
-      expiraEmMs: (last && last.id === pedidoId && last.expiraEmMs)
-        ? Number(last.expiraEmMs) || null : null
+      expiraEmMs: meta.expiraEmMs ? Number(meta.expiraEmMs) || null : null
     };
     pixOpen = true;
     pixExpiredShown = false;
@@ -2253,7 +2497,11 @@
     document.body.style.overflow = "";
     if(goPedido) showTab("pedido");
   }
-  $("pixBackBtn").addEventListener("click", function(){ closePixScreen(true); });
+  $("pixBackBtn").addEventListener("click", function(){
+    if(pixState) { selectedOrderId = pixState.pedidoId; orderView = "detail"; }
+    closePixScreen(true);
+    if(pixState) openOrderDetail(pixState.pedidoId, false);
+  });
   $("pixRetryBtn").addEventListener("click", createPixCharge);
   $("pixPaidBtn").addEventListener("click", function(){ checkPixStatus(true); });
   $("pixCopyBtn").addEventListener("click", function(){
@@ -2431,19 +2679,51 @@
       });
       return {id: ref.id, numero};
     };
-    let unsubOrder = null;
-    window.__casaDoLancheWatchOrder = (id) => {
-      if (!id) return;
-      if (unsubOrder) unsubOrder();
-      unsubOrder = onSnapshot(doc(db, "pedidos", id), {includeMetadataChanges: true}, (snap) => {
+    // Um listener por pedido salvo (últimos 10): vários em andamento ao
+    // mesmo tempo atualizam lista, badge e detalhe em tempo real.
+    const orderUnsubs = {};
+    const orderRetries = {};
+    const watchOne = (id) => {
+      if (!id || orderUnsubs[id]) return;
+      orderUnsubs[id] = onSnapshot(doc(db, "pedidos", id), {includeMetadataChanges: true}, (snap) => {
         if (snap.exists() && window.__casaDoLancheOrderUpdate) {
           window.__casaDoLancheOrderUpdate({id: snap.id, ...snap.data()});
         }
-      }, (err) => console.warn("Pedido: não foi possível acompanhar o status.", err && err.code));
+      }, (err) => {
+        console.warn("Pedido: reconectando acompanhamento.", err && err.code);
+        if (orderUnsubs[id]) { try { orderUnsubs[id](); } catch(e) {} delete orderUnsubs[id]; }
+        if (!orderRetries[id])
+          orderRetries[id] = setTimeout(() => { delete orderRetries[id]; watchOne(id); }, 3000);
+      });
+    };
+    window.__casaDoLancheWatchOrders = (ids) => {
+      const wanted = (ids || []).filter(Boolean).slice(0, 10);
+      Object.keys(orderUnsubs).forEach((id) => {
+        if (wanted.indexOf(id) < 0) {
+          try { orderUnsubs[id](); } catch(e) {}
+          delete orderUnsubs[id];
+        }
+      });
+      wanted.forEach(watchOne);
+    };
+    window.__casaDoLancheWatchOrder = (id) => {
+      if (!id) return;
+      let ids = [id];
+      try {
+        const list = JSON.parse(window.localStorage.getItem("casaDoLancheMeusPedidos") || "[]") || [];
+        ids = [id].concat(list.map(m => m && m.id).filter(x => x && x !== id));
+      } catch (e) {}
+      window.__casaDoLancheWatchOrders(ids);
     };
     try {
-      const last = JSON.parse(window.localStorage.getItem("casaDoLancheUltimoPedido") || "null");
-      if (last && last.id) window.__casaDoLancheWatchOrder(last.id);
+      let ids = [];
+      const list = JSON.parse(window.localStorage.getItem("casaDoLancheMeusPedidos") || "[]") || [];
+      ids = list.map(m => m && m.id).filter(Boolean);
+      if (!ids.length) {
+        const last = JSON.parse(window.localStorage.getItem("casaDoLancheUltimoPedido") || "null");
+        if (last && last.id) ids = [last.id];
+      }
+      if (ids.length) window.__casaDoLancheWatchOrders(ids);
     } catch (e) {}
   } catch (e) {
     console.warn("Cardápio: Firebase indisponível, usando produtos embutidos.");
