@@ -427,11 +427,21 @@ function doneOrders(){
   const email = auth.currentUser?.email || "";
   return orders.filter(o => o.status === "entregue" && o.entregadorEmail === email);
 }
+function hasGps(o){
+  return o && isFinite(o.latitude) && isFinite(o.longitude) &&
+    Math.abs(o.latitude) <= 90 && Math.abs(o.longitude) <= 180;
+}
+function orderStop(o){
+  // Com GPS, a parada é a coordenada exata; sem GPS, o endereço digitado.
+  if (hasGps(o)) return o.latitude + "," + o.longitude;
+  return (o.endereco || "").trim();
+}
 function mapsAddress(addr){
   // Cliente costuma digitar só rua e número; sem cidade o Maps pode não
   // encontrar a rua (ou achar em outra cidade) e falhar ao traçar a rota.
   const clean = String(addr || "").trim().replace(/[,;\s]+$/, "");
   if (!clean) return clean;
+  if (/^-?\d+(\.\d+)?,-?\d+(\.\d+)?$/.test(clean)) return clean; // coordenada GPS
   return /pirapemas/i.test(clean) ? clean : clean + ", Pirapemas-MA";
 }
 function mapsRouteUrl(rawStops, returnToStore){
@@ -468,16 +478,17 @@ function orderCard(o, opts = {}){
     : opts.action === "deliver"
       ? `<button class="green" type="button" data-deliver="${o.id}">✔ Marcar entregue</button>`
       : "";
-  const single = o.endereco
+  const stop = orderStop(o);
+  const single = stop
     ? `<a class="btn ghost" target="_blank" rel="noopener"
-         href="https://www.google.com/maps/dir/?api=1&travelmode=driving&origin=${encodeURIComponent(STORE_ADDRESS)}&destination=${encodeURIComponent(mapsAddress(o.endereco))}">📍 Maps</a>`
+         href="https://www.google.com/maps/dir/?api=1&travelmode=driving&origin=${encodeURIComponent(STORE_ADDRESS)}&destination=${encodeURIComponent(mapsAddress(stop))}">📍 Maps</a>`
     : "";
   return `<article class="card order-card ${opts.mine ? "mine" : ""}">
     <div class="order-head">
       <span>${opts.letter ? `<span class="letter">${opts.letter}</span>` : ""}<span class="order-num">#${esc(o.numero || o.id.slice(0,6))}</span></span>
-      ${badge}
+      <span>${badge}${hasGps(o) ? ' <span class="status-badge">📍 GPS</span>' : ""}</span>
     </div>
-    <div class="addr"><span class="pin">📍</span><span>${esc(o.endereco || "Sem endereço")}</span></div>
+    <div class="addr"><span class="pin">📍</span><span>${esc(o.endereco || (hasGps(o) ? "Localização GPS do cliente" : "Sem endereço"))}</span></div>
     <div class="client-row"><span class="avatar">👤</span>
       <span>Cliente: ${esc(o.nome || "Cliente")}${o.observacao ? "<br><span class='order-meta'>📝 " + esc(o.observacao) + "</span>" : ""}</span></div>
     <div class="order-items">${itens}</div>
@@ -487,7 +498,7 @@ function orderCard(o, opts = {}){
 }
 let lastRenderSig = "";
 function render(){
-  const rsig = ($("returnStore").checked?"1":"0") + "|" + JSON.stringify(orders.map(o=>[o.id,o.status,o.numero,o.nome,o.endereco,o.total,o.trocoPara,o.observacao,o.entregadorEmail,o.aceiteOrdem,(o.itens||[]).map(i=>[i.nome,i.sabor,i.qtd,i.preco])]));
+  const rsig = ($("returnStore").checked?"1":"0") + "|" + JSON.stringify(orders.map(o=>[o.id,o.status,o.numero,o.nome,o.endereco,o.latitude,o.longitude,o.total,o.trocoPara,o.observacao,o.entregadorEmail,o.aceiteOrdem,(o.itens||[]).map(i=>[i.nome,i.sabor,i.qtd,i.preco])]));
   $("connStatus").textContent = ordersSync || "🟡 conectando…";
   if (rsig === lastRenderSig) return;
   lastRenderSig = rsig;
@@ -516,7 +527,8 @@ function render(){
   $("doneSummary").classList.toggle("hidden", !done.length);
   $("doneSummaryTitle").textContent = done.length + (done.length === 1 ? " entrega" : " entregas");
   $("doneSummarySub").textContent = "Total dos pedidos entregues: " + money(doneTotal);
-  const stops = mine.map(o => o.endereco).filter(Boolean);
+  const mineStops = mine.filter(o => orderStop(o));
+  const stops = mineStops.map(orderStop);
   const btn = $("mapsBtn");
   if (stops.length) {
     btn.href = mapsRouteUrl(stops, $("returnStore").checked);
@@ -527,9 +539,10 @@ function render(){
       "<div class='stop origin'><span class='letter'>A</span><div>" +
       "<div class='saddr'>Casa do Lanche</div>" +
       "<div class='smeta'>Ponto de partida · " + esc(STORE_ADDRESS) + "</div></div></div>" +
-      stops.map((addr,i) =>
+      mineStops.map((o,i) =>
         "<div class='stop'><span class='letter'>" + letter(i+1) + "</span><div>" +
-        "<div class='saddr'>" + esc(addr) + "</div>" +
+        "<div class='saddr'>" + esc(o.endereco || "Localização GPS do cliente") +
+        (hasGps(o) ? " 📍 GPS" : "") + "</div>" +
         "<div class='smeta'>Entrega " + (i+1) + "</div></div></div>").join("") +
       ($("returnStore").checked
         ? "<div class='stop origin'><span class='letter'>🏁</span><div>" +

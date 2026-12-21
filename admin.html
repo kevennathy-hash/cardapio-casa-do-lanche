@@ -966,7 +966,7 @@ function updateFilterCounts(){
 }
 let lastOrdersSig = "";
 function renderOrders(){
-  const osig = orderFilter + "|" + ordersSync + "|" + JSON.stringify(orders.map(o=>[o.id,o.status,o.numero,o.nome,o.endereco,o.total,o.trocoPara,o.tipo,o.motivoRecusa,o.entregadorEmail,(o.itens||[]).map(i=>[i.nome,i.sabor,i.qtd,i.preco])]));
+  const osig = orderFilter + "|" + ordersSync + "|" + JSON.stringify(orders.map(o=>[o.id,o.status,o.numero,o.nome,o.endereco,o.latitude,o.longitude,o.total,o.trocoPara,o.tipo,o.motivoRecusa,o.entregadorEmail,(o.itens||[]).map(i=>[i.nome,i.sabor,i.qtd,i.preco])]));
   updateFilterCounts();
   if (osig === lastOrdersSig) return;
   lastOrdersSig = osig;
@@ -1008,6 +1008,9 @@ function renderOrders(){
         <div><div class="cname">${esc(o.nome || "Cliente")}</div>
         <div class="order-meta">${o.tipo === "retirada" ? "🏪 Retirada no local" : "🛵 Entrega"} · ${fmtWhen(o.criadoEm)}
         ${o.tipo !== "retirada" && o.endereco ? "<br>📍 " + esc(o.endereco) : ""}
+        ${o.tipo !== "retirada" && o.latitude != null && o.longitude != null
+          ? `<br><a href="https://www.google.com/maps/dir/?api=1&travelmode=driving&destination=${o.latitude},${o.longitude}" target="_blank" rel="noopener" style="color:var(--green,#128c4a);font-weight:800">📍 Localização GPS enviada — abrir no Maps</a>`
+          : ""}
         ${o.observacao ? "<br>📝 " + esc(o.observacao) : ""}
         ${status === "recusado" && o.motivoRecusa ? "<br>Motivo: " + esc(o.motivoRecusa) : ""}</div></div>
       </div>

@@ -167,6 +167,17 @@
   .field .err{display:none;color:var(--brand);font-size:.87rem;font-weight:600;margin-top:6px}
   .field.invalid input{border-color:var(--brand)}
   .field.invalid .err{display:block}
+  .gps-btn{width:100%;margin-top:9px;border:1.5px dashed var(--brand);border-radius:13px;
+    background:var(--chip);color:var(--ink);font-weight:800;font-size:.98rem;padding:13px;
+    min-height:50px;cursor:pointer}
+  .gps-btn:disabled{opacity:.6;cursor:wait}
+  .gps-hint{color:var(--muted);font-size:.85rem;font-weight:600;margin-top:7px;line-height:1.4}
+  .gps-status{margin-top:9px;border:1.5px solid var(--green);border-radius:13px;
+    background:rgba(18,140,74,.08);padding:11px 13px;font-size:.92rem;font-weight:700;line-height:1.45}
+  .gps-status .gps-actions{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap}
+  .gps-status button{border:1.5px solid var(--line);border-radius:10px;background:var(--bg);
+    color:var(--ink);font-weight:700;padding:8px 12px;min-height:40px;cursor:pointer}
+  .gps-status.err{border-color:var(--brand);background:rgba(200,30,30,.06)}
   .seg{display:grid;gap:8px}
   .seg.c2{grid-template-columns:1fr 1fr}
   .seg.c3{grid-template-columns:repeat(3,1fr)}
@@ -653,7 +664,10 @@
             <div class="field" id="fAddr">
               <label for="custAddr">Endereço de entrega</label>
               <input type="text" id="custAddr" name="endereco" autocomplete="street-address" placeholder="Rua, número e referência" />
-              <span class="err">Informe o endereço para a entrega.</span>
+              <button type="button" class="gps-btn" id="gpsBtn">📍 Usar minha localização</button>
+              <div class="gps-hint">Não sabe o endereço? Toque no botão e o entregador recebe o ponto exato do GPS. Pode usar só o GPS, só o endereço, ou os dois.</div>
+              <div class="gps-status hidden" id="gpsStatus" role="status" aria-live="polite"></div>
+              <span class="err">Informe o endereço ou use sua localização GPS para a entrega.</span>
             </div>
 
             <fieldset class="field">
@@ -717,6 +731,7 @@
       <label for="profAddr">Endereço de entrega</label>
       <input type="text" id="profAddr" name="endereco" autocomplete="street-address" placeholder="Rua, número e referência" />
     </div>
+    <div class="gps-status hidden" id="profGpsStatus" role="status"></div>
     <div class="saved-msg" id="profileMsg" role="status" aria-live="polite"></div>
     <button type="submit" class="save">Salvar meus dados</button>
     <button type="button" class="erase" id="profileErase">Apagar dados salvos</button>
@@ -1286,20 +1301,79 @@
 
   /* ----- meus dados: nome/endereço salvos neste aparelho (localStorage) ----- */
   var PROFILE_KEY = "casaDoLancheCliente";
+  function validGps(g){
+    return g && isFinite(g.lat) && isFinite(g.lng) &&
+      Math.abs(g.lat) <= 90 && Math.abs(g.lng) <= 180
+      ? {lat:Number(g.lat), lng:Number(g.lng),
+         acc:isFinite(g.acc) ? Math.round(Number(g.acc)) : null} : null;
+  }
   function loadProfile(){
     try {
       var raw = window.localStorage.getItem(PROFILE_KEY);
       var data = raw ? JSON.parse(raw) : null;
-      if(data && typeof data === "object") return { name: data.name || "", addr: data.addr || "" };
+      if(data && typeof data === "object")
+        return { name: data.name || "", addr: data.addr || "", gps: validGps(data.gps) };
     } catch(e) {}
-    return { name: "", addr: "" };
+    return { name: "", addr: "", gps: null };
   }
-  function storeProfile(name, addr){
+  function storeProfile(name, addr, gps){
     try {
-      if(!name && !addr) window.localStorage.removeItem(PROFILE_KEY);
-      else window.localStorage.setItem(PROFILE_KEY, JSON.stringify({ name: name, addr: addr }));
+      if(!name && !addr && !gps) window.localStorage.removeItem(PROFILE_KEY);
+      else window.localStorage.setItem(PROFILE_KEY,
+        JSON.stringify({ name: name, addr: addr, gps: validGps(gps) }));
     } catch(e) {}
   }
+  /* ----- localização GPS do cliente (opcional; ajuda o entregador) ----- */
+  var gpsLocation = null;
+  function renderGpsStatus(){
+    var el = $("gpsStatus"), prof = $("profGpsStatus");
+    if(gpsLocation){
+      var txt = "📍 Localização GPS pronta" +
+        (gpsLocation.acc != null ? " (precisão de ±" + gpsLocation.acc + " m)" : "") +
+        ". O entregador vai direto neste ponto.";
+      el.className = "gps-status";
+      el.innerHTML = txt + "<div class='gps-actions'>" +
+        "<button type='button' id='gpsRedo'>Atualizar localização</button>" +
+        "<button type='button' id='gpsRemove'>Remover</button></div>";
+      $("gpsRedo").addEventListener("click", captureGps);
+      $("gpsRemove").addEventListener("click", function(){
+        gpsLocation = null;
+        storeProfile($("custName").value.trim(), $("custAddr").value.trim(), null);
+        renderGpsStatus();
+      });
+      if(prof){ prof.className = "gps-status"; prof.textContent = txt; }
+    } else {
+      el.className = "gps-status hidden"; el.innerHTML = "";
+      if(prof){ prof.className = "gps-status hidden"; prof.textContent = ""; }
+    }
+  }
+  function captureGps(){
+    var btn = $("gpsBtn"), el = $("gpsStatus");
+    if(!navigator.geolocation){
+      el.className = "gps-status err";
+      el.textContent = "Este aparelho não oferece localização GPS. Digite o endereço, por favor.";
+      return;
+    }
+    btn.disabled = true;
+    btn.textContent = "📍 Buscando sua localização…";
+    navigator.geolocation.getCurrentPosition(function(pos){
+      btn.disabled = false;
+      btn.textContent = "📍 Usar minha localização";
+      gpsLocation = validGps({lat:pos.coords.latitude, lng:pos.coords.longitude,
+                              acc:pos.coords.accuracy});
+      $("fAddr").classList.remove("invalid");
+      storeProfile($("custName").value.trim(), $("custAddr").value.trim(), gpsLocation);
+      renderGpsStatus();
+    }, function(err){
+      btn.disabled = false;
+      btn.textContent = "📍 Usar minha localização";
+      el.className = "gps-status err";
+      el.textContent = err && err.code === 1
+        ? "Permissão de localização negada. Ative a localização do aparelho para o app, ou digite o endereço."
+        : "Não consegui pegar sua localização agora. Tente de novo ou digite o endereço.";
+    }, {enableHighAccuracy:true, timeout:15000, maximumAge:30000});
+  }
+  $("gpsBtn").addEventListener("click", captureGps);
   function applyProfile(){
     var p = loadProfile();
     if(p.name && !$("custName").value) $("custName").value = p.name;
@@ -1308,6 +1382,8 @@
     $("profAddr").value = p.addr;
     var g = $("profileGreeting");
     if(g) g.textContent = p.name ? ("Olá, " + p.name.split(" ")[0]) : "Olá!";
+    gpsLocation = p.gps || null;
+    renderGpsStatus();
   }
   function openProfile(){ showTab("dados"); }
   function closeProfile(){ showTab("inicio"); }
@@ -1315,7 +1391,7 @@
     e.preventDefault();
     var name = $("profName").value.trim();
     var addr = $("profAddr").value.trim();
-    storeProfile(name, addr);
+    storeProfile(name, addr, gpsLocation);
     var g2 = $("profileGreeting");
     if(g2) g2.textContent = name ? ("Olá, " + name.split(" ")[0]) : "Olá!";
     if(name) $("custName").value = name;
@@ -1327,7 +1403,9 @@
     msg.classList.add("on");
   });
   $("profileErase").addEventListener("click", function(){
-    storeProfile("", "");
+    gpsLocation = null;
+    storeProfile("", "", null);
+    renderGpsStatus();
     $("profName").value = ""; $("profAddr").value = "";
     var g3 = $("profileGreeting"); if(g3) g3.textContent = "Olá!";
     $("custName").value = ""; $("custAddr").value = "";
@@ -1409,7 +1487,9 @@
       "<div class='order-addr'><span class='pin'>📍</span><div><b>" +
       (o.tipo === "retirada" ? "Retirada no local" : "Endereço de entrega") + "</b><br>" +
       "<span style='color:var(--muted)'>" +
-      (o.tipo === "retirada" ? "Rua Wilson Ribeiro, 181, Pirapemas-MA" : esc(o.endereco || "")) +
+      (o.tipo === "retirada" ? "Rua Wilson Ribeiro, 181, Pirapemas-MA"
+        : esc(o.endereco || (o.latitude != null ? "Localização GPS enviada 📍" : "")) +
+          (o.endereco && o.latitude != null ? " · 📍 GPS enviado" : "")) +
       "</span></div></div>";
     var msg = "Olá, " + CONFIG.storeName + "! Sobre meu pedido " +
       (o.numero ? "#" + o.numero : "") + " (" + info.title + ")";
@@ -1457,13 +1537,14 @@
       return {id:p.id, nome:p.name, qtd:cart[k], preco:p.price, sabor:keyFlavor(k) || ""};
     });
     return {name:name, addr:addr, obs:obs, isDelivery:isDelivery,
+            gps:isDelivery ? gpsLocation : null,
             trocoPara:trocoPara, itens:itens};
   }
   function validateCheckout(d){
     var ok = true, firstBad = null;
     $("fName").classList.toggle("invalid", !d.name);
     if(!d.name){ ok=false; firstBad = $("custName"); }
-    var addrBad = d.isDelivery && !d.addr;
+    var addrBad = d.isDelivery && !d.addr && !d.gps;
     $("fAddr").classList.toggle("invalid", addrBad);
     if(addrBad){ ok=false; if(!firstBad) firstBad = $("custAddr"); }
     var trocoBad = d.trocoPara != null && (!isFinite(d.trocoPara) || d.trocoPara < total());
@@ -1492,7 +1573,10 @@
     lines.push("");
     lines.push("Nome: " + d.name);
     lines.push("Recebimento: " + (d.isDelivery ? "Entrega" : "Retirada no local"));
-    if(d.isDelivery) lines.push("Endereço: " + d.addr);
+    if(d.isDelivery && d.addr) lines.push("Endereço: " + d.addr);
+    if(d.isDelivery && d.gps)
+      lines.push("📍 Localização GPS: https://www.google.com/maps?q=" +
+        d.gps.lat + "," + d.gps.lng);
     lines.push("Pagamento: Dinheiro" + (d.trocoPara ? " (troco para " + money(d.trocoPara) + ")" : ""));
     if(d.obs) lines.push("Observação: " + d.obs);
     return "https://wa.me/" + WHATSAPP + "?text=" + encodeURIComponent(lines.join("\n"));
@@ -1512,7 +1596,7 @@
     if(!checkoutGuard()) return;
     var d = buildOrderData();
     if(!validateCheckout(d)) return;
-    storeProfile(d.name, d.addr);
+    storeProfile(d.name, d.addr, d.gps);
     var url = whatsAppUrl(d, null);
     var win = window.open(url, "_blank");
     if(!win) window.location.href = url;
@@ -1524,7 +1608,7 @@
     if(!checkoutGuard()) return;
     var d = buildOrderData();
     if(!validateCheckout(d)) return;
-    storeProfile(d.name, d.addr);
+    storeProfile(d.name, d.addr, d.gps);
     $("orderError").classList.add("hidden");
     var order = {
       itens: d.itens,
@@ -1539,6 +1623,11 @@
       observacao: d.obs,
       status: "aguardando"
     };
+    if(d.isDelivery && d.gps){
+      order.latitude = d.gps.lat;
+      order.longitude = d.gps.lng;
+      if(d.gps.acc != null) order.precisaoGps = d.gps.acc;
+    }
     if(!window.__casaDoLancheCreateOrder){
       showOrderError(d);
       return;
