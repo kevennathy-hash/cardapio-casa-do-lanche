@@ -1540,11 +1540,16 @@ export function montarPedidoServidor(body, produtos, config) {
   return { ok: true, pedido, valores };
 }
 
-// Lê cardápio + config (leitura pública, como o cliente faz). null se falhar.
-async function lerCardapioFirestore() {
+// Lê cardápio + config com a conta de serviço (listar a coleção sem auth
+// é negado pelas regras atuais; get de documento público funciona, list não).
+// null se falhar.
+async function lerCardapioFirestore(env) {
   let resp;
   try {
-    resp = await fetch(`${FIRESTORE_DOCUMENTS_URL}/cardapio_produtos?pageSize=300`);
+    const token = await obterTokenFirestore(env);
+    resp = await fetch(`${FIRESTORE_DOCUMENTS_URL}/cardapio_produtos?pageSize=300`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
   } catch {
     return null;
   }
@@ -1662,7 +1667,7 @@ async function handlePedidoCriar(request, env) {
           200
         );
     }
-    const cardapio = await lerCardapioFirestore();
+    const cardapio = await lerCardapioFirestore(env);
     if (!cardapio)
       return jsonResponse({ ok: false, erro: "firestore_indisponivel" }, 502);
     const montado = montarPedidoServidor(body, cardapio.produtos, cardapio.config);
@@ -1706,7 +1711,7 @@ async function handlePedidoCriar(request, env) {
 // do pagamento): só ganha a marca valorSuspeito para a loja olhar.
 export async function corrigirValoresPedidosRecentes(env, agoraMs = Date.now()) {
   if (!parseContaServico(env)) return { verificados: 0, corrigidos: 0, suspeitos: 0 };
-  const cardapio = await lerCardapioFirestore();
+  const cardapio = await lerCardapioFirestore(env);
   if (!cardapio) return { verificados: 0, corrigidos: 0, suspeitos: 0 };
   let pedidos;
   try {
