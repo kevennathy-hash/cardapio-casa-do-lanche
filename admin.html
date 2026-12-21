@@ -371,8 +371,6 @@
       <div style="height:14px"></div>
       <button class="primary" type="submit" id="loginBtn">Entrar no Admin</button>
     </form>
-    <p class="hint">Primeiro acesso? Veja as instruções no fim desta página (criar o usuário no
-      Firebase Authentication e publicar as regras do Firestore — uma única vez).</p>
   </section>
 
   <!-- ADMIN -->
@@ -492,44 +490,6 @@
       </div>
     </nav>  </section>
 
-  <!-- INSTRUÇÕES / REGRAS -->
-  <section class="card">
-    <details>
-      <summary>⚙️ Primeiro acesso: o que fazer uma única vez</summary>
-      <ol class="hint" style="padding-left:20px">
-        <li>Abra o <b>Firebase Console</b> → projeto <b>gen-lang-client-0007053652</b>.</li>
-        <li><b>Authentication → Sign-in method</b>: ative <b>E-mail/senha</b>.</li>
-        <li><b>Authentication → Users → Add user</b>: crie seu e-mail e senha do Admin.</li>
-        <li><b>Authentication → Settings → Authorized domains</b>: adicione o domínio onde o
-            cardápio está publicado (ex.: <code>cardapio-casa-do-lanche.pages.dev</code>).</li>
-        <li><b>Firestore Database</b> → banco <code>ai-studio-44c20e01-5845-4ebe-9b23-879498db07e2</code>
-            → aba <b>Rules</b>: cole as regras abaixo e clique em <b>Publish</b>.</li>
-        <li>Volte aqui, entre com o e-mail/senha criados e clique em
-            <b>“Publicar cardápio inicial”</b> para semear os produtos atuais.</li>
-      </ol>
-      <p class="hint"><b>Regras de segurança do Firestore</b> (leitura pública só do cardápio;
-        escrita só para quem estiver logado):</p>
-      <pre>rules_version = '2';
-service cloud.firestore {
-  match /databases/{database}/documents {
-    match /cardapio_produtos/{produto} {
-      allow read: if true;
-      allow write: if request.auth != null;
-    }
-    match /{document=**} {
-      allow read, write: if false;
-    }
-  }
-}</pre>
-      <p class="hint"><b>Pedidos (cliente + Admin + entregador):</b> crie também o login do
-        entregador em Authentication → Users e publique o bloco da coleção
-        <code>pedidos</code> das regras (veja o README do repositório), trocando
-        <code>ENTREGADOR_EMAIL_AQUI</code> pelo e-mail do entregador.</p>
-      <p class="hint">⚠️ Se esse banco já tiver outras coleções em uso (app de delivery),
-        <b>não apague as regras existentes</b>: adicione apenas o bloco
-        <code>match /cardapio_produtos/{produto} { ... }</code> dentro das regras atuais.</p>
-    </details>
-  </section>
 </div>
 
 

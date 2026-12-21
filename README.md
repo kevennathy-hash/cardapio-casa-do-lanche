@@ -39,7 +39,7 @@ pedido, um por um) → `entregue`. Admin pode recusar (`recusado`) com motivo
 opcional, que o cliente vê. Tudo em tempo real (`onSnapshot`) nos três
 painéis/APKs. Notificações push via OneSignal: ver a seção abaixo.
 
-## Primeiro acesso ao Admin (uma única vez)
+## Primeiro acesso ao Admin (uma única vez — já feito; referência)
 
 1. Abra o **Firebase Console** → projeto `gen-lang-client-0007053652`.
 2. **Authentication → Sign-in method**: ative **E-mail/senha**.
