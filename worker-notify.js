@@ -18,9 +18,11 @@
 // App ID público do OneSignal (não é segredo; vai também nos APKs).
 const ONESIGNAL_APP_ID = "7b029df6-5a61-4512-bb5f-b09917ec1bba";
 const ONESIGNAL_URL = "https://api.onesignal.com/notifications";
-// Canal urgente (heads-up): os APKs criam este canal com importância alta,
-// som e vibração na abertura; o push precisa apontar para ele e ir com
-// prioridade alta para descer na frente da tela.
+// Canal urgente (heads-up): os APKs criam este canal NO CÓDIGO com
+// importância alta, som e vibração na abertura. Na API do OneSignal, canal
+// criado no app vai em existing_android_channel_id; android_channel_id é só
+// para canal criado no painel do OneSignal (UUID) — mandar o id do app
+// nesse campo faz o OneSignal recusar o envio inteiro.
 const ANDROID_CHANNEL_ID = "casa_do_lanche_urgente";
 const MAX_BODY_BYTES = 1024;
 
@@ -135,7 +137,7 @@ export function montarPayload(dados) {
   const aviso = montarAviso(dados);
   return {
     app_id: ONESIGNAL_APP_ID,
-    android_channel_id: ANDROID_CHANNEL_ID,
+    existing_android_channel_id: ANDROID_CHANNEL_ID,
     priority: 10,
     filters: [{ field: "tag", key: aviso.tagKey, relation: "=", value: aviso.tagValue }],
     headings: { en: aviso.titulo, pt: aviso.titulo },
@@ -1424,7 +1426,7 @@ export function montarPayloadHorario(tipo, config, agora) {
   const aviso = montarAvisoHorario(tipo, config, agora);
   return {
     app_id: ONESIGNAL_APP_ID,
-    android_channel_id: ANDROID_CHANNEL_ID,
+    existing_android_channel_id: ANDROID_CHANNEL_ID,
     priority: 10,
     filters: [{ field: "tag", key: "papel", relation: "=", value: "cliente" }],
     headings: { en: aviso.titulo, pt: aviso.titulo },
@@ -1438,27 +1440,45 @@ export function montarPayloadHorario(tipo, config, agora) {
 async function enviarPush(payload, env) {
   const restKey = env && env.ONESIGNAL_REST_KEY;
   if (!restKey) return { ok: false, erro: "push_nao_configurado" };
-  let upstream;
-  try {
-    upstream = await fetch(ONESIGNAL_URL, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json; charset=utf-8",
-        Authorization: `Key ${restKey}`,
-      },
-      body: JSON.stringify(payload),
-    });
-  } catch {
-    return { ok: false, erro: "onesignal_indisponivel" };
+  const tentar = async (corpo) => {
+    let upstream;
+    try {
+      upstream = await fetch(ONESIGNAL_URL, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json; charset=utf-8",
+          Authorization: `Key ${restKey}`,
+        },
+        body: JSON.stringify(corpo),
+      });
+    } catch {
+      return { ok: false, erro: "onesignal_indisponivel" };
+    }
+    let result = {};
+    try {
+      result = await upstream.json();
+    } catch {
+      result = {};
+    }
+    // OneSignal pode responder 200 com "errors" (ex.: canal inválido):
+    // isso é recusa, não sucesso.
+    const erros = result && result.errors;
+    if (!upstream.ok || (erros && (!Array.isArray(erros) || erros.length > 0)))
+      return { ok: false, erro: "onesignal_recusou", status: upstream.status };
+    return { ok: true, recipients: result.recipients ?? null };
+  };
+  const primeira = await tentar(payload);
+  if (primeira.ok) return primeira;
+  // Fallback: se o canal for o problema, reenvia sem canal — melhor a
+  // notificação chegar no canal padrão do que não chegar.
+  if (payload.existing_android_channel_id || payload.android_channel_id) {
+    const semCanal = { ...payload };
+    delete semCanal.existing_android_channel_id;
+    delete semCanal.android_channel_id;
+    const segunda = await tentar(semCanal);
+    if (segunda.ok) return { ...segunda, fallbackSemCanal: true };
   }
-  if (!upstream.ok) return { ok: false, erro: "onesignal_recusou", status: upstream.status };
-  let result = {};
-  try {
-    result = await upstream.json();
-  } catch {
-    result = {};
-  }
-  return { ok: true, recipients: result.recipients ?? null };
+  return primeira;
 }
 
 // Lê a config da loja. Documento ausente (404) -> padrões; erro de rede/
