@@ -2564,26 +2564,78 @@
     sendingOrder = true;
     $("finishBtn").disabled = true;
     $("finishLabel").textContent = isPix ? "Gerando Pix…" : "Enviando pedido…";
-    // O módulo do Firebase carrega em segundo plano: espera ele ficar pronto
-    // (até 12s) em vez de falhar na hora; erro de conexão tenta 1x de novo.
-    var waitCreate = function(tries){
-      if(window.__casaDoLancheCreateOrder)
-        return window.__casaDoLancheCreateOrder(order);
-      if(tries <= 0){
-        var e = new Error("firebase_nao_carregou"); e.code = "firebase-nao-carregou";
+    // Valores conferidos no servidor: quem cria o pedido é o Worker
+    // (/pedido/criar), recalculando preços/taxa/total a partir do banco —
+    // o total daqui vai só como "esperado" para detectar preço que mudou
+    // com a sacola aberta (409 valores_atualizados, sem criar o pedido).
+    // chaveCliente torna o retry idempotente (não duplica o pedido).
+    var chaveCliente = "ped-" + Date.now().toString(36) + "-" +
+      Math.random().toString(36).slice(2, 12);
+    var criarNoServidor = function(){
+      var ctrl = ("AbortController" in window) ? new AbortController() : null;
+      var timer = ctrl ? setTimeout(function(){ ctrl.abort(); }, 15000) : null;
+      return fetch("/pedido/criar", {
+        method:"POST",
+        headers:{"Content-Type":"application/json"},
+        body:JSON.stringify(Object.assign({}, order,
+          {totalEsperado:order.total, chaveCliente:chaveCliente})),
+        signal:ctrl ? ctrl.signal : undefined
+      }).then(function(res){
+        if(timer) clearTimeout(timer);
+        return res.json().catch(function(){ return null; }).then(function(data){
+          if(res.ok && data && data.ok && data.id) return data;
+          var e = new Error((data && data.erro) || "servidor_indisponivel");
+          e.code = (data && data.erro) || "servidor-indisponivel";
+          e.status = res.status;
+          e.valores = data && data.valores;
+          e.produtoId = data && data.produtoId;
+          e.minimo = data && data.minimo;
+          throw e;
+        });
+      }, function(err){
+        if(timer) clearTimeout(timer);
+        var e = new Error("rede"); e.code = "rede"; e.cause = err;
         throw e;
-      }
-      return new Promise(function(r){ setTimeout(r, 300); })
-        .then(function(){ return waitCreate(tries - 1); });
+      });
     };
-    waitCreate(40).catch(function(err){
-      var code = err && err.code;
-      if(code === "already-exists" || code === "unavailable" ||
-         code === "deadline-exceeded" || code === "firebase-nao-carregou")
-        return new Promise(function(r){ setTimeout(r, 1500); })
-          .then(function(){ return waitCreate(20); });
-      throw err;
+    // Fallback sem perder a venda: servidor fora do ar (rede/5xx) cai para
+    // a criação direta antiga, marcada valorValidado=false — o cron do
+    // Worker confere e corrige os valores em minutos. Se a regra do
+    // Firestore já negar create direto, o erro mostra o caminho WhatsApp.
+    var criarDireto = function(){
+      var waitCreate = function(tries){
+        if(window.__casaDoLancheCreateOrder)
+          return window.__casaDoLancheCreateOrder(Object.assign({}, order,
+            {valorValidado:false, chaveCliente:chaveCliente}));
+        if(tries <= 0){
+          var e = new Error("firebase_nao_carregou"); e.code = "firebase-nao-carregou";
+          throw e;
+        }
+        return new Promise(function(r){ setTimeout(r, 300); })
+          .then(function(){ return waitCreate(tries - 1); });
+      };
+      return waitCreate(40);
+    };
+    criarNoServidor().catch(function(err){
+      // Validação do servidor (preço mudou, esgotado, mínimo): não cria
+      // por fora — a pessoa confere e confirma de novo.
+      if(err && (err.status === 409 || err.status === 422 || err.status === 400))
+        throw err;
+      return new Promise(function(r){ setTimeout(r, 1200); })
+        .then(criarNoServidor)
+        .catch(function(err2){
+          if(err2 && (err2.status === 409 || err2.status === 422 || err2.status === 400))
+            throw err2;
+          return criarDireto();
+        });
     }).then(function(res){
+      // Valores oficiais do servidor mandam na tela (Pix inclusive).
+      if(res && typeof res.total === "number"){
+        order.itens = res.itens || order.itens;
+        order.subtotal = res.subtotal;
+        order.taxa = res.taxa;
+        order.total = res.total;
+      }
       sendingOrder = false;
       saveLastOrder(res.id, res.numero, {novo:true});
       selectedOrderId = res.id;
@@ -2614,6 +2666,34 @@
   });
   function showOrderError(d, err){
     var el = $("orderError");
+    if(err && err.code === "valores_atualizados" && err.valores){
+      // Preço/taxa mudou com a sacola aberta: atualiza os preços na tela
+      // e pede uma nova confirmação com o total oficial.
+      (err.valores.itens || []).forEach(function(it){
+        if(byId[it.id]) byId[it.id].price = it.preco;
+      });
+      if(typeof err.valores.taxa === "number" && d.isDelivery){
+        CONFIG.deliveryFee = err.valores.taxa; FEE = err.valores.taxa;
+      }
+      render();
+      el.innerHTML = "Os preços foram atualizados pela loja. " +
+        "Novo total: <b>" + money(err.valores.total) + "</b>. " +
+        "Confira a sacola e toque em enviar de novo para confirmar.";
+      el.classList.remove("hidden");
+      el.scrollIntoView({behavior:"smooth", block:"center"});
+      return;
+    }
+    if(err && (err.code === "item_esgotado" || err.code === "item_inexistente" ||
+               err.code === "sabor_invalido" || err.code === "abaixo_minimo")){
+      el.innerHTML = err.code === "abaixo_minimo"
+        ? "O pedido ficou abaixo do mínimo para entrega (" +
+          money(err.minimo || CONFIG.minOrder) + "). Adicione mais um item ou escolha retirada."
+        : "Um item da sacola esgotou ou mudou no cardápio. " +
+          "Confira a sacola e tente de novo.";
+      el.classList.remove("hidden");
+      el.scrollIntoView({behavior:"smooth", block:"center"});
+      return;
+    }
     el.innerHTML = "Não consegui enviar o pedido pelo sistema agora. " +
       "Toque em <b>“Prefiro pedir pelo WhatsApp”</b> abaixo para enviar do jeito de antes — " +
       "seu pedido não se perde." +

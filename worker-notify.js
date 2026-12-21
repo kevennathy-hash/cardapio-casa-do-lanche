@@ -1374,6 +1374,431 @@ async function handlePixStatus(request, env) {
 }
 
 // ---------------------------------------------------------------------------
+// Pedido com valores conferidos no servidor (POST /pedido/criar).
+//
+// O total NÃO é confiado ao frontend: o cliente manda só itens (id, qtd,
+// sabor) e os dados do pedido; o Worker lê produtos e config da loja no
+// Firestore, recalcula subtotal/taxa/total/pedido mínimo com os preços
+// oficiais e cria o documento já validado (valorValidado=true) via conta
+// de serviço. Se o total que o cliente viu divergir do oficial (preço
+// mudou no Admin com a sacola aberta), responde 409 valores_atualizados
+// SEM criar o pedido, para o cliente conferir e confirmar de novo.
+//
+// Rede de segurança: o cron confere pedidos recentes ainda não validados
+// (ex.: fallback direto do cliente quando este Worker está fora, ou escrita
+// direta antiga) e corrige os valores no documento. Fechar a brecha de vez
+// pede a regra do Firestore negando create direto do cliente (README).
+// ---------------------------------------------------------------------------
+
+const FOTO_CLIENTE_RE = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
+const CHAVE_CLIENTE_RE = /^[A-Za-z0-9_-]{8,64}$/;
+
+// Recalcula os itens com os preços oficiais. produtos: mapa id -> dados do
+// documento em cardapio_produtos. Retorna {ok, itens, subtotal} ou
+// {ok:false, erro, produtoId}.
+export function recalcularItensPedido(itensRaw, produtos) {
+  if (!Array.isArray(itensRaw) || !itensRaw.length || itensRaw.length > 50)
+    return { ok: false, erro: "itens_invalidos" };
+  const qtdPorProduto = {};
+  const itens = [];
+  let subtotal = 0;
+  for (const bruto of itensRaw) {
+    if (!bruto || typeof bruto !== "object") return { ok: false, erro: "itens_invalidos" };
+    const id = typeof bruto.id === "string" ? bruto.id.trim() : "";
+    const produto = id ? produtos[id] : null;
+    if (!produto) return { ok: false, erro: "item_inexistente", produtoId: id };
+    if (produto.active === false) return { ok: false, erro: "item_esgotado", produtoId: id };
+    const qtd = Math.round(Number(bruto.qtd));
+    if (!Number.isFinite(qtd) || qtd < 1 || qtd > 99)
+      return { ok: false, erro: "itens_invalidos", produtoId: id };
+    const sabores = Array.isArray(produto.flavors)
+      ? produto.flavors.filter((s) => typeof s === "string" && s.trim())
+      : [];
+    let sabor = typeof bruto.sabor === "string" ? bruto.sabor.trim() : "";
+    if (sabores.length) {
+      if (!sabores.includes(sabor)) return { ok: false, erro: "sabor_invalido", produtoId: id };
+    } else sabor = "";
+    const preco = Math.round(Number(produto.price));
+    if (!Number.isFinite(preco) || preco < 0)
+      return { ok: false, erro: "item_inexistente", produtoId: id };
+    qtdPorProduto[id] = (qtdPorProduto[id] || 0) + qtd;
+    const estoque =
+      produto.stock === null || produto.stock === undefined || produto.stock === ""
+        ? null
+        : Number(produto.stock);
+    if (estoque !== null && Number.isFinite(estoque) && qtdPorProduto[id] > estoque)
+      return { ok: false, erro: "item_esgotado", produtoId: id };
+    itens.push({
+      id,
+      nome: String(produto.name || id).slice(0, 120),
+      qtd,
+      preco,
+      sabor,
+    });
+    subtotal += preco * qtd;
+  }
+  return { ok: true, itens, subtotal };
+}
+
+// Valores oficiais a partir dos itens recalculados + config da loja.
+// Retirada não paga taxa nem tem pedido mínimo.
+export function recalcularValoresPedido(itensRaw, tipo, produtos, config) {
+  const recalc = recalcularItensPedido(itensRaw, produtos);
+  if (!recalc.ok) return recalc;
+  const entrega = tipo === "entrega";
+  const taxa = entrega ? Math.max(0, Math.round(Number(config.deliveryFee) || 0)) : 0;
+  const minimo = Math.max(0, Math.round(Number(config.minOrder) || 0));
+  if (entrega && minimo > 0 && recalc.subtotal < minimo)
+    return { ok: false, erro: "abaixo_minimo", minimo, subtotal: recalc.subtotal };
+  return {
+    ok: true,
+    itens: recalc.itens,
+    subtotal: recalc.subtotal,
+    taxa,
+    total: recalc.subtotal + taxa,
+  };
+}
+
+// Valida o corpo inteiro e monta o documento oficial do pedido (sem numero/
+// timestamps, que entram na criação). Pura/testável.
+export function montarPedidoServidor(body, produtos, config) {
+  if (!body || typeof body !== "object" || Array.isArray(body))
+    return { ok: false, erro: "corpo_invalido", status: 400 };
+  const tipo = body.tipo === "retirada" ? "retirada" : body.tipo === "entrega" ? "entrega" : "";
+  const pagamento =
+    body.pagamento === "pix" ? "pix" : body.pagamento === "dinheiro" ? "dinheiro" : "";
+  const nome = typeof body.nome === "string" ? body.nome.trim().slice(0, 80) : "";
+  if (!tipo || !pagamento || !nome)
+    return { ok: false, erro: "dados_invalidos", status: 422 };
+  const endereco =
+    tipo === "entrega" && typeof body.endereco === "string"
+      ? body.endereco.trim().slice(0, 300)
+      : "";
+  const latitude = Number(body.latitude);
+  const longitude = Number(body.longitude);
+  const temGps =
+    tipo === "entrega" &&
+    Number.isFinite(latitude) && Math.abs(latitude) <= 90 &&
+    Number.isFinite(longitude) && Math.abs(longitude) <= 180;
+  if (tipo === "entrega" && !endereco && !temGps)
+    return { ok: false, erro: "endereco_obrigatorio", status: 422 };
+  const email = typeof body.emailCliente === "string" ? body.emailCliente.trim() : "";
+  if (pagamento === "pix" && !emailValido(email))
+    return { ok: false, erro: "email_invalido", status: 422 };
+
+  const valores = recalcularValoresPedido(body.itens, tipo, produtos, config);
+  if (!valores.ok) return { ...valores, status: 422 };
+
+  // Total que o cliente viu na sacola: divergiu do oficial, não cria —
+  // o cliente mostra os valores novos e a pessoa confirma de novo.
+  const esperado = Number(body.totalEsperado);
+  if (Number.isFinite(esperado) && Math.round(esperado) !== valores.total)
+    return {
+      ok: false,
+      erro: "valores_atualizados",
+      status: 409,
+      valores: {
+        itens: valores.itens,
+        subtotal: valores.subtotal,
+        taxa: valores.taxa,
+        total: valores.total,
+      },
+    };
+
+  let trocoPara = null;
+  if (pagamento === "dinheiro" && body.trocoPara !== null && body.trocoPara !== undefined) {
+    trocoPara = Math.round(Number(body.trocoPara));
+    if (!Number.isFinite(trocoPara) || trocoPara < valores.total)
+      return { ok: false, erro: "troco_invalido", status: 422 };
+  }
+  const pedido = {
+    itens: valores.itens,
+    subtotal: valores.subtotal,
+    taxa: valores.taxa,
+    total: valores.total,
+    tipo,
+    nome,
+    endereco,
+    pagamento,
+    trocoPara,
+    observacao: typeof body.observacao === "string" ? body.observacao.trim().slice(0, 500) : "",
+    status: pagamento === "pix" ? "aguardando_pagamento" : "aguardando",
+    valorValidado: true,
+    origemValores: "servidor",
+  };
+  if (pagamento === "pix") pedido.emailCliente = email;
+  const foto = typeof body.fotoCliente === "string" ? body.fotoCliente : "";
+  if (foto && foto.length <= 60000 && FOTO_CLIENTE_RE.test(foto)) pedido.fotoCliente = foto;
+  if (temGps) {
+    pedido.latitude = latitude;
+    pedido.longitude = longitude;
+    const precisao = Number(body.precisaoGps);
+    if (Number.isFinite(precisao) && precisao >= 0) pedido.precisaoGps = precisao;
+  }
+  const chave = typeof body.chaveCliente === "string" ? body.chaveCliente.trim() : "";
+  if (CHAVE_CLIENTE_RE.test(chave)) pedido.chaveCliente = chave;
+  return { ok: true, pedido, valores };
+}
+
+// Lê cardápio + config (leitura pública, como o cliente faz). null se falhar.
+async function lerCardapioFirestore() {
+  let resp;
+  try {
+    resp = await fetch(`${FIRESTORE_DOCUMENTS_URL}/cardapio_produtos?pageSize=300`);
+  } catch {
+    return null;
+  }
+  if (!resp.ok) return null;
+  const dados = await resp.json().catch(() => null);
+  const docs = dados && Array.isArray(dados.documents) ? dados.documents : null;
+  if (!docs) return null;
+  const produtos = {};
+  let config = null;
+  for (const doc of docs) {
+    const parsed = parseDocumentoFirestore(doc);
+    if (!parsed || !parsed.id) continue;
+    if (parsed.id === "config-loja") config = parseConfigLoja(doc.fields);
+    else produtos[parsed.id] = parsed.dados;
+  }
+  return { produtos, config: config || parseConfigLoja(null) };
+}
+
+async function buscarPedidoPorChave(chave, env) {
+  const token = await obterTokenFirestore(env);
+  let resp;
+  try {
+    resp = await fetch(`${FIRESTORE_DOCUMENTS_URL}:runQuery`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json; charset=utf-8",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        structuredQuery: {
+          from: [{ collectionId: "pedidos" }],
+          where: {
+            fieldFilter: {
+              field: { fieldPath: "chaveCliente" },
+              op: "EQUAL",
+              value: { stringValue: chave },
+            },
+          },
+          limit: 1,
+        },
+      }),
+    });
+  } catch {
+    throw erroComCodigo("firestore_indisponivel", 502);
+  }
+  if (!resp.ok) throw erroComCodigo("firestore_indisponivel", 502);
+  const linhas = await resp.json().catch(() => []);
+  if (!Array.isArray(linhas)) return null;
+  for (const linha of linhas) {
+    const parsed = parseDocumentoFirestore(linha && linha.document);
+    if (parsed && parsed.id) return { id: parsed.id, dados: parsed.dados };
+  }
+  return null;
+}
+
+async function criarPedidoFirestore(pedido, env, agoraMs = Date.now()) {
+  const numero = "CL-" + String(100000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 900000));
+  const documento = {
+    ...pedido,
+    numero,
+    criadoEm: new Date(agoraMs),
+    criadoEmMs: agoraMs,
+    atualizadoEm: new Date(agoraMs),
+    historico: [{ status: pedido.status, em: agoraMs }],
+  };
+  const token = await obterTokenFirestore(env, agoraMs);
+  let resp;
+  try {
+    resp = await fetch(`${FIRESTORE_DOCUMENTS_URL}/pedidos`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json; charset=utf-8",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ fields: codificarCamposFirestore(documento) }),
+    });
+  } catch {
+    throw erroComCodigo("firestore_indisponivel", 502);
+  }
+  if (!resp.ok) throw erroComCodigo("firestore_indisponivel", 502);
+  const doc = await resp.json().catch(() => null);
+  const parsed = parseDocumentoFirestore(doc);
+  if (!parsed || !parsed.id) throw erroComCodigo("firestore_indisponivel", 502);
+  return { id: parsed.id, numero, documento };
+}
+
+async function handlePedidoCriar(request, env) {
+  if (request.method !== "POST")
+    return jsonResponse({ ok: false, erro: "metodo_nao_permitido" }, 405, { Allow: "POST" });
+  // Foto de perfil (~40KB base64) entra no corpo: teto maior que o /notify.
+  const { body, respostaErro } = await lerCorpoJson(request, 128 * 1024);
+  if (respostaErro) return respostaErro;
+  if (!parseContaServico(env))
+    return jsonResponse({ ok: false, erro: "servidor_nao_configurado" }, 503);
+  try {
+    // Retry do mesmo toque (rede caiu depois de criar): devolve o mesmo
+    // pedido em vez de duplicar.
+    const chave =
+      body && typeof body.chaveCliente === "string" ? body.chaveCliente.trim() : "";
+    if (CHAVE_CLIENTE_RE.test(chave)) {
+      const existente = await buscarPedidoPorChave(chave, env);
+      if (existente)
+        return jsonResponse(
+          {
+            ok: true,
+            id: existente.id,
+            numero: numeroValido(existente.dados.numero),
+            subtotal: existente.dados.subtotal,
+            taxa: existente.dados.taxa,
+            total: existente.dados.total,
+            itens: existente.dados.itens,
+            status: existente.dados.status,
+            repetido: true,
+          },
+          200
+        );
+    }
+    const cardapio = await lerCardapioFirestore();
+    if (!cardapio)
+      return jsonResponse({ ok: false, erro: "firestore_indisponivel" }, 502);
+    const montado = montarPedidoServidor(body, cardapio.produtos, cardapio.config);
+    if (!montado.ok)
+      return jsonResponse(
+        {
+          ok: false,
+          erro: montado.erro,
+          ...(montado.produtoId ? { produtoId: montado.produtoId } : {}),
+          ...(montado.valores ? { valores: montado.valores } : {}),
+          ...(montado.minimo ? { minimo: montado.minimo, subtotal: montado.subtotal } : {}),
+        },
+        montado.status || 422
+      );
+    const criado = await criarPedidoFirestore(montado.pedido, env);
+    return jsonResponse(
+      {
+        ok: true,
+        id: criado.id,
+        numero: criado.numero,
+        subtotal: montado.valores.subtotal,
+        taxa: montado.valores.taxa,
+        total: montado.valores.total,
+        itens: montado.valores.itens,
+        status: montado.pedido.status,
+      },
+      200
+    );
+  } catch (erro) {
+    const codigo = erro && erro.codigo ? erro.codigo : "firestore_indisponivel";
+    return jsonResponse(
+      { ok: false, erro: codigo === "pix_nao_configurado" ? "servidor_nao_configurado" : codigo },
+      (erro && erro.status) || 502
+    );
+  }
+}
+
+// Cron: confere pedidos recentes ainda sem valorValidado (fallback direto
+// do cliente ou escrita antiga) e corrige os valores no documento. Pedido
+// Pix já com cobrança gerada não tem o total trocado (quebraria a conferência
+// do pagamento): só ganha a marca valorSuspeito para a loja olhar.
+export async function corrigirValoresPedidosRecentes(env, agoraMs = Date.now()) {
+  if (!parseContaServico(env)) return { verificados: 0, corrigidos: 0, suspeitos: 0 };
+  const cardapio = await lerCardapioFirestore();
+  if (!cardapio) return { verificados: 0, corrigidos: 0, suspeitos: 0 };
+  let pedidos;
+  try {
+    const token = await obterTokenFirestore(env, agoraMs);
+    const resp = await fetch(`${FIRESTORE_DOCUMENTS_URL}:runQuery`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json; charset=utf-8",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        structuredQuery: {
+          from: [{ collectionId: "pedidos" }],
+          where: {
+            fieldFilter: {
+              field: { fieldPath: "status" },
+              op: "IN",
+              value: {
+                arrayValue: {
+                  values: [
+                    { stringValue: "aguardando" },
+                    { stringValue: "aguardando_pagamento" },
+                  ],
+                },
+              },
+            },
+          },
+          limit: 50,
+        },
+      }),
+    });
+    if (!resp.ok) return { verificados: 0, corrigidos: 0, suspeitos: 0 };
+    const linhas = await resp.json().catch(() => []);
+    pedidos = (Array.isArray(linhas) ? linhas : [])
+      .map((linha) => parseDocumentoFirestore(linha && linha.document))
+      .filter((doc) => doc && doc.id)
+      .map((doc) => ({ id: doc.id, dados: doc.dados }));
+  } catch {
+    return { verificados: 0, corrigidos: 0, suspeitos: 0 };
+  }
+  let corrigidos = 0;
+  let suspeitos = 0;
+  for (const { id, dados } of pedidos) {
+    try {
+      if (dados.valorValidado === true || dados.valorSuspeito === true) continue;
+      const valores = recalcularValoresPedido(
+        dados.itens,
+        dados.tipo === "retirada" ? "retirada" : "entrega",
+        cardapio.produtos,
+        cardapio.config
+      );
+      const divergente =
+        !valores.ok ||
+        valores.subtotal !== Math.round(Number(dados.subtotal) || 0) ||
+        valores.taxa !== Math.round(Number(dados.taxa) || 0) ||
+        valores.total !== Math.round(Number(dados.total) || 0);
+      if (valores.ok && !(divergente && dados.pagamentoId)) {
+        const historico = Array.isArray(dados.historico) ? dados.historico.slice(-20) : [];
+        if (divergente)
+          historico.push({ status: dados.status, em: agoraMs, nota: "valores_corrigidos_servidor" });
+        await atualizarPedidoFirestore(
+          id,
+          {
+            itens: valores.itens,
+            subtotal: valores.subtotal,
+            taxa: valores.taxa,
+            total: valores.total,
+            valorValidado: true,
+            origemValores: "servidor",
+            historico,
+          },
+          env,
+          agoraMs
+        );
+        if (divergente) corrigidos++;
+      } else {
+        await atualizarPedidoFirestore(
+          id,
+          { valorValidado: false, valorSuspeito: true },
+          env,
+          agoraMs
+        );
+        suspeitos++;
+      }
+    } catch (erro) {
+      console.log(`valores cron: erro no pedido ${id}:`, erro && erro.codigo);
+    }
+  }
+  return { verificados: pedidos.length, corrigidos, suspeitos };
+}
+
+// ---------------------------------------------------------------------------
 // Push automático por horário (Cron Trigger a cada 5 min, ver wrangler.toml).
 //
 // O cron roda o dia todo; quem decide se é hora de avisar é este código, pelo
@@ -1392,6 +1817,8 @@ const FIRESTORE_CONFIG_URL = `${FIRESTORE_DOCUMENTS_URL}/cardapio_produtos/confi
 
 const CONFIG_PADRAO = {
   storeName: "Casa do Lanche",
+  deliveryFee: 300,
+  minOrder: 1500,
   openDays: [0, 4, 5, 6], // dom, qui, sex, sáb
   openTime: "18:00",
   closeTime: "22:00",
@@ -1467,8 +1894,22 @@ export function parseConfigLoja(fields) {
     ? pausedDatesRaw.map((v) => str(v)).filter((s) => /^\d{4}-\d{2}-\d{2}$/.test(s || ""))
     : [];
 
+  const num = (v) =>
+    v && (v.integerValue !== undefined || v.doubleValue !== undefined)
+      ? Number(v.integerValue !== undefined ? v.integerValue : v.doubleValue)
+      : null;
+  const deliveryFee = num(f.deliveryFee);
+  const minOrder = num(f.minOrder);
   return {
     storeName: str(f.storeName) || CONFIG_PADRAO.storeName,
+    deliveryFee:
+      deliveryFee !== null && Number.isFinite(deliveryFee) && deliveryFee >= 0
+        ? Math.round(deliveryFee)
+        : CONFIG_PADRAO.deliveryFee,
+    minOrder:
+      minOrder !== null && Number.isFinite(minOrder) && minOrder >= 0
+        ? Math.round(minOrder)
+        : CONFIG_PADRAO.minOrder,
     openDays: openDays && openDays.length ? [...new Set(openDays)] : [...CONFIG_PADRAO.openDays],
     openTime: horaParaMins(str(f.openTime)) !== null ? str(f.openTime) : CONFIG_PADRAO.openTime,
     closeTime: horaParaMins(str(f.closeTime)) !== null ? str(f.closeTime) : CONFIG_PADRAO.closeTime,
@@ -1781,6 +2222,15 @@ async function handleScheduled(event, env) {
     console.log("push horario: erro inesperado:", erro && erro.message);
   }
   try {
+    const valores = await corrigirValoresPedidosRecentes(env, agoraMs);
+    if (valores.corrigidos || valores.suspeitos)
+      console.log(
+        `valores cron: ${valores.corrigidos} corrigido(s), ${valores.suspeitos} suspeito(s)`
+      );
+  } catch (erro) {
+    console.log("valores cron: erro inesperado:", erro && erro.message);
+  }
+  try {
     const resultado = await expirarPedidosPixVencidos(env, agoraMs);
     if (resultado.expirados)
       console.log(`pix cron: ${resultado.expirados} pedido(s) expirado(s)`);
@@ -1874,6 +2324,9 @@ export default {
     if (url.pathname === "/pix/webhook") return handlePixWebhook(request, env);
     if (url.pathname === "/pix/status") return handlePixStatus(request, env);
     if (url.pathname === "/pix/config") return handlePixConfig(request, env);
+    if (url.pathname === "/pedido/criar") return handlePedidoCriar(request, env);
+    if (url.pathname.startsWith("/pedido/"))
+      return jsonResponse({ ok: false, erro: "rota_nao_encontrada" }, 404);
     if (url.pathname.startsWith("/pix/"))
       return jsonResponse({ ok: false, erro: "rota_nao_encontrada" }, 404);
     // Todo o resto (páginas, manifest, sw.js, APKs) continua como asset

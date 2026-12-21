@@ -48,6 +48,26 @@ A regra de `create` em `pedidos` só valida os campos obrigatórios, então o
 campo extra é aceito sem mudar regra. Custo: ~10–30KB por pedido, longe do
 limite de 1MB do documento.
 
+**Valores conferidos no servidor:** o total da sacola é só exibição — quem
+cria o pedido é o Worker (`POST /pedido/criar`). O cliente manda itens (id,
+quantidade, sabor) e o total que viu (`totalEsperado`); o Worker lê preços,
+estoque e config da loja (taxa de entrega, pedido mínimo) no Firestore,
+recalcula subtotal/taxa/total e grava o documento já com
+`valorValidado: true`. Preço adulterado no aparelho não entra: se o total
+esperado divergir do oficial (ex.: preço mudou no Admin com a sacola aberta),
+o Worker responde `409 valores_atualizados` **sem criar o pedido** e o app
+mostra o novo total para a pessoa confirmar de novo. Item esgotado/
+inexistente, sabor inválido e entrega abaixo do mínimo são recusados
+(`422`). Retry do mesmo toque não duplica (`chaveCliente` idempotente).
+Se o Worker estiver fora do ar, o cliente cai para a criação direta antiga
+marcada `valorValidado: false` (não perde a venda) e o cron do Worker (5 em
+5 min) confere esses pedidos recentes e corrige os valores no documento;
+pedido que não dá para conferir ganha `valorSuspeito: true` e o Admin/
+entregador mostram o aviso "⚠️ Valores não conferidos". Pix continua
+conferindo o valor pago contra o total do pedido. Para fechar a brecha de
+vez (impedir escrita direta com total falso), publique a regra nova de
+`create` abaixo — **só depois** de testar um pedido real pela versão nova.
+
 ## Primeiro acesso ao Admin (uma única vez — já feito; referência)
 
 1. Abra o **Firebase Console** → projeto `gen-lang-client-0007053652`.
@@ -80,20 +100,14 @@ service cloud.firestore {
       // Só Admin e entregador listam todos os pedidos.
       allow list: if request.auth != null
         && request.auth.token.email in ['topjogosc@gmail.com', 'ENTREGADOR_EMAIL_AQUI'];
-      // Cliente cria o pedido (sem login): dinheiro começa "aguardando"
-      // (cai no Admin na hora); Pix começa "aguardando_pagamento" (oculto
-      // do Admin até o Mercado Pago confirmar e o Worker liberar).
-      allow create: if ((request.resource.data.status == 'aguardando'
-          && request.resource.data.pagamento == 'dinheiro')
-        || (request.resource.data.status == 'aguardando_pagamento'
-          && request.resource.data.pagamento == 'pix'))
-        && request.resource.data.itens is list
-        && request.resource.data.itens.size() > 0
-        && request.resource.data.itens.size() <= 50
-        && request.resource.data.total is number
-        && request.resource.data.nome is string
-        && request.resource.data.nome.size() > 0
-        && request.resource.data.nome.size() <= 80;
+      // Pedido nasce SÓ pelo Worker (POST /pedido/criar, conta de serviço,
+      // que ignora as regras) com valores recalculados no servidor.
+      // Create direto do cliente é negado: sem isso, um aparelho adulterado
+      // gravaria pedido com total falso por fora do Worker. Se o Worker cair,
+      // o cliente cai para o pedido pelo WhatsApp (não perde a venda).
+      // ⚠️ Publique esta linha só depois de testar um pedido real (dinheiro
+      // e Pix) pela versão com /pedido/criar no ar.
+      allow create: if false;
       // Só Admin e entregador mudam o status.
       allow update: if request.auth != null
         && request.auth.token.email in ['topjogosc@gmail.com', 'ENTREGADOR_EMAIL_AQUI'];

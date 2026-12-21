@@ -1323,7 +1323,7 @@ function updateFilterCounts(){
 }
 let lastOrdersSig = "";
 function renderOrders(){
-  const osig = orderFilter + "|" + ordersSync + "|" + chatUnreadSig() + "|" + JSON.stringify(orders.map(o=>[o.id,o.status,o.numero,o.nome,o.endereco,o.latitude,o.longitude,o.total,o.trocoPara,o.tipo,o.pagamento,o.pagamentoStatus,o.motivoRecusa,o.entregadorEmail,fotoSig(o),(o.itens||[]).map(i=>[i.nome,i.sabor,i.qtd,i.preco])]));
+  const osig = orderFilter + "|" + ordersSync + "|" + chatUnreadSig() + "|" + JSON.stringify(orders.map(o=>[o.id,o.status,o.numero,o.nome,o.endereco,o.latitude,o.longitude,o.total,o.valorSuspeito,o.valorValidado,o.trocoPara,o.tipo,o.pagamento,o.pagamentoStatus,o.motivoRecusa,o.entregadorEmail,fotoSig(o),(o.itens||[]).map(i=>[i.nome,i.sabor,i.qtd,i.preco])]));
   updateFilterCounts();
   if (osig === lastOrdersSig) return;
   lastOrdersSig = osig;
@@ -1363,7 +1363,7 @@ function renderOrders(){
     return `<article class="card order-card ${status === "aguardando" ? "novo" : status === "aceito" ? "preparando" : status === "pronto" ? "pronto" : ""}" data-order-card="${o.id}">
       <div class="order-head">
         <span class="order-num">#${esc(o.numero || o.id.slice(0,6))}</span>
-        <span><span class="status-badge ${esc(status)}">${STATUS_LABEL[status] || esc(o.status || status)}</span>${isPixPago(o) ? ' <span class="pix-badge">Pago no Pix ✅</span>' : ""}</span>
+        <span><span class="status-badge ${esc(status)}">${STATUS_LABEL[status] || esc(o.status || status)}</span>${isPixPago(o) ? ' <span class="pix-badge">Pago no Pix ✅</span>' : ""}${o.valorSuspeito ? ' <span class="pix-badge" style="background:#ffe1e1;color:#a00">⚠️ Valores não conferidos — confira antes de aceitar</span>' : ""}</span>
       </div>
       <div class="order-customer">${avatarClienteHtml(o)}
         <div><div class="cname">${esc(o.nome || "Cliente")}</div>
