@@ -18,6 +18,10 @@
 // App ID público do OneSignal (não é segredo; vai também nos APKs).
 const ONESIGNAL_APP_ID = "7b029df6-5a61-4512-bb5f-b09917ec1bba";
 const ONESIGNAL_URL = "https://api.onesignal.com/notifications";
+// Canal urgente (heads-up): os APKs criam este canal com importância alta,
+// som e vibração na abertura; o push precisa apontar para ele e ir com
+// prioridade alta para descer na frente da tela.
+const ANDROID_CHANNEL_ID = "casa_do_lanche_urgente";
 const MAX_BODY_BYTES = 1024;
 
 const EVENTOS = new Set(["pedido_novo", "pedido_pronto", "status_cliente"]);
@@ -131,6 +135,8 @@ export function montarPayload(dados) {
   const aviso = montarAviso(dados);
   return {
     app_id: ONESIGNAL_APP_ID,
+    android_channel_id: ANDROID_CHANNEL_ID,
+    priority: 10,
     filters: [{ field: "tag", key: aviso.tagKey, relation: "=", value: aviso.tagValue }],
     headings: { en: aviso.titulo, pt: aviso.titulo },
     contents: { en: aviso.mensagem, pt: aviso.mensagem },
@@ -1418,6 +1424,8 @@ export function montarPayloadHorario(tipo, config, agora) {
   const aviso = montarAvisoHorario(tipo, config, agora);
   return {
     app_id: ONESIGNAL_APP_ID,
+    android_channel_id: ANDROID_CHANNEL_ID,
+    priority: 10,
     filters: [{ field: "tag", key: "papel", relation: "=", value: "cliente" }],
     headings: { en: aviso.titulo, pt: aviso.titulo },
     contents: { en: aviso.mensagem, pt: aviso.mensagem },

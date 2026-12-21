@@ -281,3 +281,17 @@ Firestore, nunca um valor vindo do navegador.
 > (mínimo que a API pode exigir), mas o prazo que vale no app é 15 min —
 > passado isso o pedido é cancelado aqui; se o cliente pagar depois, o
 > pedido é resgatado e liberado normalmente.
+
+
+### Notificações urgentes (heads-up)
+
+Todos os pushes (pedido novo, pedido pronto, status/pagamento confirmado e
+avisos de horário) vão com **prioridade alta** e no canal Android
+`casa_do_lanche_urgente`, criado pelos APKs com **importância alta, som e
+vibração** — a notificação desce na frente da tela (heads-up), com ícone de
+hambúrguer da Casa do Lanche e cor amarela da marca. Quem já tinha o app
+instalado deve instalar a versão nova por cima: o canal é novo (id novo),
+então já nasce com importância alta. Se mesmo assim não descer, confira em
+Configurações do Android → Apps → Casa do Lanche → Notificações: o canal
+"Pedidos e avisos urgentes" precisa estar ligado, com som, e o modo Não
+perturbe desligado.
