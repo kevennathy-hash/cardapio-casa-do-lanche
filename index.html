@@ -347,7 +347,7 @@
   /* Hero: logo original sobre creme, onda amarela no canto */
   .hero{background:transparent;color:var(--ink);border-bottom:0;text-align:left;position:relative;overflow:hidden}
   .hero .content{padding:22px 0 8px}
-  .hero img.logo{width:min(300px,72vw);margin:0;filter:drop-shadow(0 10px 18px rgba(122,82,0,.16))}
+  .hero img.logo{width:min(175px,48vw);border-radius:18px;margin:0;filter:drop-shadow(0 10px 18px rgba(122,82,0,.16))}
   .status{background:#e9f9ee;color:#0d7a38;border:1.5px solid #9fe3b4;border-radius:999px;
     padding:8px 16px;font-size:.92rem;margin-top:16px}
   .status .dot{background:#22c55e}
@@ -359,7 +359,7 @@
   .install-btn{background:var(--ink);color:var(--accent);box-shadow:0 10px 22px rgba(23,19,16,.18)}
   /* Nas outras abas: só a logo, compacta, como nos mockups */
   body:not([data-tab="inicio"]) .hero .content{padding:16px 0 2px}
-  body:not([data-tab="inicio"]) .hero img.logo{width:min(210px,54vw);margin:0 auto}
+  body:not([data-tab="inicio"]) .hero img.logo{width:min(150px,42vw);margin:0 auto}
   body:not([data-tab="inicio"]) .hero{text-align:center}
   body:not([data-tab="inicio"]) .hero .status,
   body:not([data-tab="inicio"]) .hero .sub,
@@ -379,7 +379,7 @@
   .welcome{max-width:480px;margin:0 auto;height:100dvh;min-height:0;box-sizing:border-box;
     display:flex;flex-direction:column;align-items:center;text-align:center;overflow:hidden;
     padding:calc(12px + env(safe-area-inset-top,0px)) 20px calc(12px + env(safe-area-inset-bottom,0px))}
-  .welcome .w-logo{width:min(185px,46vw);border-radius:20px;display:block;
+  .welcome .w-logo{width:min(150px,40vw);border-radius:20px;display:block;
     box-shadow:0 8px 20px rgba(122,82,0,.16)}
   .welcome .w-city{margin:5px 0 0;color:var(--muted);font-weight:700;font-size:.82rem;letter-spacing:.04em}
   .welcome h2{font-family:"Bricolage Grotesque",sans-serif;font-size:clamp(1.55rem,7vw,2.05rem);
@@ -599,7 +599,7 @@
   .empty-results{background:#fff;border-radius:28px;box-shadow:var(--shadow)}
 
   /* Menu inferior como nos mockups */
-  .tabbar{background:rgba(255,253,248,.96);border-top:1px solid var(--line);
+  .tabbar{background:#fffdf8;z-index:200;border-top:1px solid var(--line);
     box-shadow:0 -10px 28px rgba(122,82,0,.12);padding-top:8px}
   .tab-btn{color:#8a7d68;font-size:.74rem;min-height:62px;border-radius:18px}
   .tab-btn .ico{font-size:1.3rem;width:46px;height:34px;display:grid;place-items:center;border-radius:999px}
@@ -629,7 +629,7 @@
       radial-gradient(420px 260px at -18% 340px, rgba(255,214,92,.35), rgba(255,214,92,0) 65%),#fff6e5;
     padding:18px 16px calc(max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)) + 28px)}
   .pix-wrap{max-width:560px;margin:0 auto}
-  .pix-logo{width:min(230px,60vw);height:auto;margin:0 auto;filter:drop-shadow(0 10px 18px rgba(122,82,0,.16))}
+  .pix-logo{width:min(160px,44vw);border-radius:16px;height:auto;margin:0 auto;filter:drop-shadow(0 10px 18px rgba(122,82,0,.16))}
   .pix-wrap h2{font-family:"Bricolage Grotesque",sans-serif;font-size:clamp(2rem,8vw,2.7rem);
     letter-spacing:-.03em;text-align:center;margin:8px 0 4px}
   .pix-wrap h2::after{content:"";display:block;width:72px;height:6px;border-radius:99px;
@@ -755,8 +755,8 @@
   .tabbar{padding-left:max(6px,env(safe-area-inset-left,0px));
     padding-right:max(6px,env(safe-area-inset-right,0px))}
   @media(max-width:480px){
-    .hero img.logo{width:min(260px,76vw)}
-    body:not([data-tab="inicio"]) .hero img.logo{width:min(190px,56vw)}
+    .hero img.logo{width:min(160px,46vw)}
+    body:not([data-tab="inicio"]) .hero img.logo{width:min(140px,40vw)}
     .info .card{padding:13px 15px}
     .info .ico{width:40px;height:40px}
     .pix-logo{width:min(190px,56vw)}
