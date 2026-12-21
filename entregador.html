@@ -334,7 +334,7 @@ import { initializeApp, getApps } from "https://www.gstatic.com/firebasejs/10.14
 import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged }
   from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
 import { initializeFirestore, getFirestore, collection, doc, addDoc, updateDoc, onSnapshot,
-  query, orderBy, limit, serverTimestamp, arrayUnion, enableNetwork }
+  query, orderBy, limit, serverTimestamp, arrayUnion, memoryLocalCache }
   from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 
 const firebaseConfig = {
@@ -350,25 +350,28 @@ const firebaseConfig = {
 // erro "already-exists"/"already started" e mata os listeners.
 const app = getApps().length ? getApps()[0] : initializeApp(firebaseConfig);
 const auth = getAuth(app);
-let db;
-try {
-  db = initializeFirestore(app, {experimentalAutoDetectLongPolling: true}, "ai-studio-44c20e01-5845-4ebe-9b23-879498db07e2");
-} catch (e) { db = getFirestore(app, "ai-studio-44c20e01-5845-4ebe-9b23-879498db07e2"); }
-let lastWake = 0;
-const wake = () => {
-  const now = Date.now();
-  if (document.hidden || now - lastWake < 5000) return;
-  lastWake = now;
-  enableNetwork(db).catch(()=>{});
-};
+// Cache SÓ em memória (sem IndexedDB/persistência offline): no WebView do
+// Android a persistência pode corromper e gerar "INTERNAL ASSERTION
+// FAILED: Unexpected state", envenenando a instância (toda escrita falha).
+// Sem persistência, nada se perde: pedidos/cardápio vivem no servidor e
+// os listeners em tempo real recarregam ao abrir.
+function initDb(){
+  try {
+    return initializeFirestore(app,
+      {experimentalAutoDetectLongPolling: true, localCache: memoryLocalCache()},
+      "ai-studio-44c20e01-5845-4ebe-9b23-879498db07e2");
+  } catch (e) { return getFirestore(app, "ai-studio-44c20e01-5845-4ebe-9b23-879498db07e2"); }
+}
+let db = initDb();
+// NÃO chamar enableNetwork() ao voltar para o app: nunca desligamos a rede
+// (sem disableNetwork) e chamadas repetidas/concorrentes de enableNetwork
+// são gatilho conhecido do "Unexpected state" no SDK 10.14.1. Quem
+// reconecta é o próprio SDK + o retry dos listeners (3s) em erro.
 // Erro de leitura: só é regra quando permission-denied; o resto é conexão
 // (already-exists/unavailable) e se resolve reconectando o listener.
 const readErrText = (err, oque) => err && err.code === "permission-denied"
   ? "Sem permissão para ler " + oque + ". Confira as regras do Firestore."
   : "Conexão instável ao ler " + oque + " (" + (err && err.code) + "). Reconectando automaticamente…";
-document.addEventListener("visibilitychange", wake);
-window.addEventListener("online", wake);
-window.addEventListener("focus", wake);
 let ordersSync = "";
 // Nome oficial da rua (apelidada Rua da Piçarra) — é o que o Maps reconhece.
 const STORE_ADDRESS = "Rua Wilson Ribeiro, 181, Centro, Pirapemas-MA";

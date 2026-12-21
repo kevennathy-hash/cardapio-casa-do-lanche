@@ -2721,7 +2721,7 @@
   // o cardápio embutido acima continua valendo (fallback).
   try {
     const { initializeApp, getApps } = await import("https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js");
-    const { initializeFirestore, getFirestore, collection, doc, addDoc, onSnapshot, query, orderBy, limit, serverTimestamp, enableNetwork } = await import("https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js");
+    const { initializeFirestore, getFirestore, collection, doc, addDoc, onSnapshot, query, orderBy, limit, serverTimestamp, memoryLocalCache } = await import("https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js");
     const firebaseConfig = {
       apiKey: "AIzaSyDOVyVu9YqyAEolhgUUAP7AypGFvhDKOBQ",
       authDomain: "gen-lang-client-0007053652.firebaseapp.com",
@@ -2732,21 +2732,16 @@
     };
     // Inicialização única (módulo pode rodar de novo no WebView restaurado).
     const app = getApps().length ? getApps()[0] : initializeApp(firebaseConfig);
+    // Cache só em memória (sem IndexedDB) e sem enableNetwork() repetido:
+    // os dois são gatilhos do "INTERNAL ASSERTION FAILED: Unexpected
+    // state" no WebView, que envenena a instância e derruba as escritas.
+    // Reconexão fica com o SDK + retry dos listeners.
     let db;
     try {
-      db = initializeFirestore(app, {experimentalAutoDetectLongPolling: true}, "ai-studio-44c20e01-5845-4ebe-9b23-879498db07e2");
+      db = initializeFirestore(app,
+        {experimentalAutoDetectLongPolling: true, localCache: memoryLocalCache()},
+        "ai-studio-44c20e01-5845-4ebe-9b23-879498db07e2");
     } catch (e) { db = getFirestore(app, "ai-studio-44c20e01-5845-4ebe-9b23-879498db07e2"); }
-    // Ao voltar para o app (Android suspende o WebView em segundo plano), reconecta já.
-    let lastWake = 0;
-    const wake = () => {
-      const now = Date.now();
-      if (document.hidden || now - lastWake < 5000) return;
-      lastWake = now;
-      enableNetwork(db).catch(()=>{});
-    };
-    document.addEventListener("visibilitychange", wake);
-    window.addEventListener("online", wake);
-    window.addEventListener("focus", wake);
     let unsubProducts = null, productsRetry = null;
     const subscribeProducts = () => {
       if (unsubProducts) return;
