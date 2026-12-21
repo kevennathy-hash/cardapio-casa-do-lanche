@@ -147,11 +147,14 @@
   #ordersCard>h2{font-size:2.2rem;margin:0 0 4px}
   #ordersCard>h2::after{content:"";display:block;width:72px;height:6px;border-radius:99px;background:var(--yellow);margin-top:6px}
   .new-badge{background:#e02424;font-size:.85rem;padding:4px 12px;vertical-align:middle}
-  .chips{gap:10px;margin:16px 0 8px;flex-wrap:nowrap;overflow-x:auto;padding-bottom:6px;scrollbar-width:none}
+  .chips{gap:10px;margin:16px 0 8px;flex-wrap:wrap;overflow:visible;padding-bottom:6px}
   .chips::-webkit-scrollbar{display:none}
   .chips button{flex:none;background:#fff;border:0;border-radius:999px;padding:12px 22px;min-height:50px;
     box-shadow:0 8px 20px rgba(122,82,0,.10);font-size:1rem}
   .chips button.on{background:var(--yellow);color:var(--ink);border:0}
+  .chips button .fcount{display:inline-grid;place-items:center;min-width:26px;height:26px;padding:0 7px;margin-left:7px;border-radius:999px;background:#f1e7d0;color:var(--ink);font-weight:800;font-size:.88rem;vertical-align:middle}
+  .chips button.on .fcount{background:#171310;color:var(--yellow)}
+  .orders-empty{background:#fff;border:2px dashed var(--line);border-radius:24px;padding:28px 20px;text-align:center;color:#7a6a52;font-weight:700}
   .order-card{border:2px solid transparent;border-left:2px solid transparent;border-radius:28px;
     padding:22px;margin-bottom:18px}
   .order-card.novo{border-color:var(--yellow);box-shadow:0 0 0 3px rgba(255,196,0,.35),var(--shadow)}
@@ -300,13 +303,13 @@
         <p class="hint">Pedidos do cardápio em tempo real. Aceite, prepare e clique em
           <b>Pedido pronto</b> — pedidos de entrega passam para o entregador aceitar.</p>
         <div class="chips" id="orderFilters">
-          <button type="button" data-filter="ativos" class="on">Ativos</button>
-          <button type="button" data-filter="aguardando">⏳ Novos</button>
-          <button type="button" data-filter="aceito">👨‍🍳 Preparando</button>
-          <button type="button" data-filter="pronto">✅ Prontos</button>
-          <button type="button" data-filter="saiu">🛵 Saiu</button>
-          <button type="button" data-filter="fim">Entregues/recusados</button>
-          <button type="button" data-filter="todos">Todos</button>
+          <button type="button" data-filter="ativos" class="on" aria-pressed="true">Ativos<span class="fcount" data-fcount="ativos">0</span></button>
+          <button type="button" data-filter="aguardando" aria-pressed="false">⏳ Novos<span class="fcount" data-fcount="aguardando">0</span></button>
+          <button type="button" data-filter="aceito" aria-pressed="false">👨‍🍳 Preparando<span class="fcount" data-fcount="aceito">0</span></button>
+          <button type="button" data-filter="pronto" aria-pressed="false">✅ Prontos<span class="fcount" data-fcount="pronto">0</span></button>
+          <button type="button" data-filter="saiu" aria-pressed="false">🛵 Saiu<span class="fcount" data-fcount="saiu">0</span></button>
+          <button type="button" data-filter="fim" aria-pressed="false">Entregues/recusados<span class="fcount" data-fcount="fim">0</span></button>
+          <button type="button" data-filter="todos" aria-pressed="false">Todos<span class="fcount" data-fcount="todos">0</span></button>
         </div>
         <p class="hint" id="ordersStatus">Carregando pedidos…</p>
         <div id="orderList"></div>
@@ -909,7 +912,7 @@ function subscribeOrders(){
       " · atualizado " + new Date().toLocaleTimeString("pt-BR");
     $("connStatus").textContent =
       snap.metadata.fromCache ? "🟡 reconectando…" : "🟢 conectado";
-    const novos = orders.filter(o => o.status === "aguardando");
+    const novos = orders.filter(o => orderStatus(o) === "aguardando");
     if (knownNewOrders !== null) {
       const fresh = novos.filter(o => !knownNewOrders.has(o.id));
       if (fresh.length) {
@@ -932,16 +935,39 @@ function subscribeOrders(){
       "). Confira se a regra da coleção pedidos foi publicada no Firestore.";
   });
 }
-function orderVisible(o){
-  if (orderFilter === "todos") return true;
-  if (orderFilter === "ativos")
-    return ["aguardando","aceito","pronto","saiu"].includes(o.status);
-  if (orderFilter === "fim") return ["entregue","recusado"].includes(o.status);
-  return o.status === orderFilter;
+// Status canônico: aceita variações antigas/digitadas sem quebrar os filtros.
+function orderStatus(o){
+  const raw = String(o?.status || "").trim().toLowerCase()
+    .normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  const alias = {novo:"aguardando", aguardando_confirmacao:"aguardando",
+    preparando:"aceito", em_preparo:"aceito", pronto_para_entrega:"pronto",
+    saiu_para_entrega:"saiu", a_caminho:"saiu", finalizado:"entregue",
+    concluido:"entregue", cancelado:"recusado"};
+  return alias[raw] || raw;
+}
+function orderVisible(o, filter = orderFilter){
+  const status = orderStatus(o);
+  if (filter === "todos") return true;
+  if (filter === "ativos")
+    return ["aguardando","aceito","pronto","saiu"].includes(status);
+  if (filter === "fim") return ["entregue","recusado"].includes(status);
+  return status === filter;
+}
+const FILTER_EMPTY = {
+  ativos:"Nenhum pedido ativo agora.", aguardando:"Nenhum pedido novo aguardando.",
+  aceito:"Nenhum pedido em preparo agora.", pronto:"Nenhum pedido pronto agora.",
+  saiu:"Nenhum pedido saiu para entrega agora.",
+  fim:"Nenhum pedido entregue ou recusado ainda.", todos:"Nenhum pedido ainda."
+};
+function updateFilterCounts(){
+  document.querySelectorAll("[data-fcount]").forEach(el => {
+    el.textContent = orders.filter(o => orderVisible(o, el.dataset.fcount)).length;
+  });
 }
 let lastOrdersSig = "";
 function renderOrders(){
   const osig = orderFilter + "|" + ordersSync + "|" + JSON.stringify(orders.map(o=>[o.id,o.status,o.numero,o.nome,o.endereco,o.total,o.trocoPara,o.tipo,o.motivoRecusa,o.entregadorEmail,(o.itens||[]).map(i=>[i.nome,i.sabor,i.qtd,i.preco])]));
+  updateFilterCounts();
   if (osig === lastOrdersSig) return;
   lastOrdersSig = osig;
   const list = orders.filter(orderVisible);
@@ -949,38 +975,41 @@ function renderOrders(){
     ? list.length + " pedido(s) nesta lista · " + orders.length + " no total (últimos 100). " + ordersSync
     : "Nenhum pedido ainda. Quando um cliente enviar pelo cardápio, aparece aqui na hora.";
   const rank = {aguardando:0, aceito:1, pronto:2, saiu:3, entregue:4, recusado:5};
-  list.sort((a,b) => (rank[a.status]??9) - (rank[b.status]??9));
-  $("orderList").innerHTML = list.map(o => {
+  list.sort((a,b) => (rank[orderStatus(a)]??9) - (rank[orderStatus(b)]??9));
+  $("orderList").innerHTML = !list.length
+    ? `<div class="orders-empty">${FILTER_EMPTY[orderFilter] || "Nenhum pedido nesta lista."}</div>`
+    : list.map(o => {
     const itens = (o.itens || []).map(it =>
       "<div class='order-item'><span class='q'>" + it.qtd + "x</span><span class='n'>" +
       esc(it.nome) + (it.sabor ? " (" + esc(it.sabor) + ")" : "") +
       "</span><span class='v'>" + money(it.preco * it.qtd) + "</span></div>").join("");
+    const status = orderStatus(o);
     const btns = [];
-    if (o.status === "aguardando") {
+    if (status === "aguardando") {
       btns.push(`<button class="green" type="button" data-order-act="aceito" data-id="${o.id}">✔ Aceitar</button>`);
       btns.push(`<button class="danger" type="button" data-order-act="recusado" data-id="${o.id}">✕ Recusar</button>`);
-    } else if (o.status === "aceito") {
+    } else if (status === "aceito") {
       btns.push(`<button class="green" type="button" data-order-act="pronto" data-id="${o.id}">✔ Pedido pronto</button>`);
       btns.push(`<button class="danger" type="button" data-order-act="recusado" data-id="${o.id}">Recusar</button>`);
-    } else if (o.status === "pronto" && o.tipo === "retirada") {
+    } else if (status === "pronto" && o.tipo === "retirada") {
       btns.push(`<button class="green" type="button" data-order-act="entregue" data-id="${o.id}">🎉 Retirado pelo cliente</button>`);
-    } else if (o.status === "pronto") {
+    } else if (status === "pronto") {
       btns.push(`<span class="hint">🛵 Aguardando o entregador aceitar no painel dele.</span>`);
-    } else if (o.status === "saiu") {
+    } else if (status === "saiu") {
       btns.push(`<span class="hint">🛵 Com o entregador${o.entregadorEmail ? " (" + esc(o.entregadorEmail) + ")" : ""}.</span>`);
       btns.push(`<button class="ghost" type="button" data-order-act="entregue" data-id="${o.id}">Marcar entregue</button>`);
     }
-    return `<article class="card order-card ${o.status === "aguardando" ? "novo" : o.status === "aceito" ? "preparando" : o.status === "pronto" ? "pronto" : ""}">
+    return `<article class="card order-card ${status === "aguardando" ? "novo" : status === "aceito" ? "preparando" : status === "pronto" ? "pronto" : ""}">
       <div class="order-head">
         <span class="order-num">#${esc(o.numero || o.id.slice(0,6))}</span>
-        <span class="status-badge ${esc(o.status)}">${STATUS_LABEL[o.status] || esc(o.status)}</span>
+        <span class="status-badge ${esc(status)}">${STATUS_LABEL[status] || esc(o.status || status)}</span>
       </div>
       <div class="order-customer"><span class="avatar">👤</span>
         <div><div class="cname">${esc(o.nome || "Cliente")}</div>
         <div class="order-meta">${o.tipo === "retirada" ? "🏪 Retirada no local" : "🛵 Entrega"} · ${fmtWhen(o.criadoEm)}
         ${o.tipo !== "retirada" && o.endereco ? "<br>📍 " + esc(o.endereco) : ""}
         ${o.observacao ? "<br>📝 " + esc(o.observacao) : ""}
-        ${o.status === "recusado" && o.motivoRecusa ? "<br>Motivo: " + esc(o.motivoRecusa) : ""}</div></div>
+        ${status === "recusado" && o.motivoRecusa ? "<br>Motivo: " + esc(o.motivoRecusa) : ""}</div></div>
       </div>
       <div class="order-items">${itens}</div>
       <div class="order-meta">Subtotal ${money(o.subtotal)}${o.taxa ? " · Taxa de entrega " + money(o.taxa) : ""}</div>
@@ -1021,13 +1050,18 @@ async function changeOrderStatus(id, status){
     showMsg("Erro ao atualizar o pedido (" + err.code + "). Confira a regra da coleção pedidos.", false);
   }
 }
-document.querySelectorAll("#orderFilters [data-filter]").forEach(btn =>
-  btn.addEventListener("click", () => {
-    orderFilter = btn.dataset.filter;
-    document.querySelectorAll("#orderFilters [data-filter]").forEach(b =>
-      b.classList.toggle("on", b === btn));
-    renderOrders();
-  }));
+$("orderFilters").addEventListener("click", ev => {
+  const btn = ev.target.closest("[data-filter]");
+  if (!btn) return;
+  orderFilter = btn.dataset.filter;
+  document.querySelectorAll("#orderFilters [data-filter]").forEach(b => {
+    const on = b === btn;
+    b.classList.toggle("on", on);
+    b.setAttribute("aria-pressed", on ? "true" : "false");
+  });
+  lastOrdersSig = ""; // força redesenhar a lista no filtro escolhido
+  renderOrders();
+});
 /* ----- navegação por abas (menu inferior) -----
    Só mostra/esconde painéis: os listeners de pedidos/produtos e o bipe
    continuam funcionando mesmo com outra aba aberta. */
