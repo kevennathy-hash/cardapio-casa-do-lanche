@@ -1462,12 +1462,15 @@
         "<div class='d'>" + esc(o.motivoRecusa ? ("Motivo: " + o.motivoRecusa)
           : "A loja não conseguiu aceitar este pedido. Fale no WhatsApp.") + "</div></div></div>"
       : flow.map(function(st,i){
-      var cls = i < idx ? "done" : i === idx ? "now" : "";
+      /* Status final (entregue/retirado): a última etapa também está
+         concluída — "Em andamento" só vale enquanto o pedido não terminou. */
+      var done = i < idx || (o.status === "entregue" && i === idx);
+      var cls = done ? "done" : i === idx ? "now" : "";
       var label = (o.tipo === "retirada" && st.id === "entregue") ? "Retirado" : st.label;
       var desc = (o.tipo === "retirada" && st.id === "pronto")
         ? "Pronto para retirada. Pode vir buscar!" : st.desc;
-      var badge = i < idx ? "Concluído" : i === idx ? "Em andamento" : "Aguardando";
-      var icon = i < idx ? "✓" : st.icon;
+      var badge = done ? "Concluído" : i === idx ? "Em andamento" : "Aguardando";
+      var icon = done ? "✓" : st.icon;
       return "<div class='step " + cls + "'><span class='dot2'>" + icon + "</span>" +
         "<div class='txt'><div class='t'>" + esc(label) +
         "<span class='badge'>" + badge + "</span></div>" +
