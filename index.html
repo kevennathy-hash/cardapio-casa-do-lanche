@@ -367,47 +367,62 @@
   body:not([data-tab="inicio"]) .hero .install-btn{display:none !important}
 
 
-  /* ----- Tela de boas-vindas (primeira tela, mockup aprovado) ----- */
+  /* ----- Tela de boas-vindas: tela cheia, sem menu inferior ----- */
   #welcome{display:none}
+  body[data-tab="boasvindas"]{padding-bottom:0}
   body[data-tab="boasvindas"] #welcome{display:block}
   body[data-tab="boasvindas"] .hero,
   body[data-tab="boasvindas"] .tab-home-only,
   body[data-tab="boasvindas"] #contentWrap,
-  body[data-tab="boasvindas"] #profilePanel{display:none !important}
-  .welcome{max-width:560px;margin:0 auto;padding:26px 20px 8px;text-align:center}
-  .welcome .w-logo{width:min(300px,74vw);filter:drop-shadow(0 12px 20px rgba(122,82,0,.18))}
-  .welcome .w-city{margin:6px 0 0;color:var(--muted);font-weight:700;letter-spacing:.04em}
-  .welcome h2{font-family:"Bricolage Grotesque",sans-serif;font-size:clamp(2rem,9vw,2.9rem);
-    line-height:1.05;margin:14px 0 0;color:var(--ink)}
+  body[data-tab="boasvindas"] #profilePanel,
+  body[data-tab="boasvindas"] .tabbar{display:none !important}
+  .welcome{max-width:480px;margin:0 auto;height:100dvh;min-height:0;box-sizing:border-box;
+    display:flex;flex-direction:column;align-items:center;text-align:center;overflow:hidden;
+    padding:calc(12px + env(safe-area-inset-top,0px)) 20px calc(12px + env(safe-area-inset-bottom,0px))}
+  .welcome .w-logo{width:min(185px,46vw);border-radius:20px;display:block;
+    box-shadow:0 8px 20px rgba(122,82,0,.16)}
+  .welcome .w-city{margin:5px 0 0;color:var(--muted);font-weight:700;font-size:.82rem;letter-spacing:.04em}
+  .welcome h2{font-family:"Bricolage Grotesque",sans-serif;font-size:clamp(1.55rem,7vw,2.05rem);
+    line-height:1.08;margin:8px 0 0;color:var(--ink)}
   .welcome h2 .hl{color:#e6a800}
-  .welcome .w-sub{margin:12px auto 0;color:var(--ink);font-size:1.02rem;max-width:30em;line-height:1.45}
-  .welcome .w-photo{margin:20px 0 0;border-radius:28px;overflow:hidden;
-    box-shadow:0 18px 36px rgba(122,82,0,.22);border:4px solid #fff}
-  .welcome .w-photo img{display:block;width:100%;height:auto}
-  .welcome .w-badges{display:flex;gap:10px;margin:-26px 10px 0;position:relative;z-index:2}
-  .welcome .w-badge{flex:1;background:#fff;border-radius:20px;padding:12px 14px;text-align:left;
-    box-shadow:0 10px 24px rgba(122,82,0,.16);display:flex;gap:10px;align-items:center}
-  .welcome .w-badge .wic{flex:0 0 auto;width:42px;height:42px;border-radius:50%;
-    background:var(--ink);color:#fff;display:grid;place-items:center;font-size:1.15rem}
-  .welcome .w-badge b{display:block;font-size:.95rem;color:var(--ink);line-height:1.2}
-  .welcome .w-badge span{display:block;color:var(--muted);font-size:.85rem;margin-top:2px}
-  .welcome .w-badge .w-fee{color:#e6a800;font-weight:900;font-size:1.05rem}
-  .welcome .w-active{margin:18px 0 0;width:100%;border:2px solid var(--accent);background:#fff8e1;
-    border-radius:20px;padding:14px 16px;text-align:left;cursor:pointer;font:inherit}
+  .welcome .w-sub{margin:6px auto 0;color:var(--ink);font-size:.94rem;max-width:30em;line-height:1.35}
+  .welcome .w-photo{margin:12px 0 0;width:100%;flex:1 1 auto;min-height:84px;max-height:230px;
+    border-radius:24px;overflow:hidden;box-shadow:0 14px 30px rgba(122,82,0,.20);border:3px solid #fff}
+  .welcome .w-photo img{display:block;width:100%;height:100%;object-fit:cover}
+  .welcome .w-badges{display:flex;gap:10px;margin:-20px 6px 0;position:relative;z-index:2;width:calc(100% - 12px)}
+  .welcome .w-badge{flex:1 1 0;min-width:0;background:#fff;border-radius:18px;padding:10px 12px;text-align:left;
+    box-shadow:0 10px 24px rgba(122,82,0,.16);display:flex;gap:9px;align-items:center}
+  .welcome .w-badge .wic{flex:0 0 auto;width:38px;height:38px;border-radius:50%;
+    background:var(--ink);color:#fff;display:grid;place-items:center;font-size:1.05rem}
+  .welcome .w-badge b{display:block;font-size:.9rem;color:var(--ink);line-height:1.2}
+  .welcome .w-badge span{display:block;color:var(--muted);font-size:.8rem;margin-top:2px;line-height:1.3}
+  .welcome .w-badge .w-fee{color:#e6a800;font-weight:900;font-size:1rem}
+  .welcome .w-active{margin:10px 0 0;width:100%;border:2px solid var(--accent);background:#fff8e1;
+    border-radius:18px;padding:10px 14px;text-align:left;cursor:pointer;font:inherit;font-size:.92rem}
   .welcome .w-active b{color:var(--ink)}
-  .welcome .w-active span{display:block;color:var(--muted);margin-top:2px;font-size:.92rem}
-  .welcome .w-cta{margin:22px 0 0;width:100%;border:0;border-radius:999px;cursor:pointer;
+  .welcome .w-active span{display:block;color:var(--muted);margin-top:2px;font-size:.86rem}
+  .welcome .w-cta{margin:12px 0 0;width:100%;border:0;border-radius:999px;cursor:pointer;flex:0 0 auto;
     background:linear-gradient(180deg,#ffd21f,#ffc400);color:var(--ink);
-    font:inherit;font-weight:900;font-size:1.25rem;padding:18px 22px;min-height:62px;
-    box-shadow:0 14px 28px rgba(230,168,0,.35)}
+    font:inherit;font-weight:900;font-size:1.12rem;padding:14px 22px;min-height:54px;
+    box-shadow:0 12px 24px rgba(230,168,0,.35)}
   .welcome .w-cta:active{transform:scale(.98)}
-  .welcome .w-orders{margin:12px 0 0;width:100%;border:2px solid var(--line);background:#fff;
-    border-radius:999px;cursor:pointer;font:inherit;font-weight:800;font-size:1.05rem;
-    padding:15px 22px;min-height:56px;color:var(--ink)}
-  .welcome .w-addr{margin:20px 0 0;color:var(--ink);font-weight:700;font-size:.95rem}
-  .welcome .w-org{margin:22px -20px -8px;background:var(--ink);color:#fff;
-    padding:16px 20px calc(16px + env(safe-area-inset-bottom,0px));font-size:.98rem}
-  .welcome .w-org b{color:var(--accent)}
+  .welcome .w-orders{margin:9px 0 0;width:100%;border:2px solid var(--line);background:#fff;flex:0 0 auto;
+    border-radius:999px;cursor:pointer;font:inherit;font-weight:800;font-size:.98rem;
+    padding:11px 22px;min-height:48px;color:var(--ink)}
+  .welcome .w-addr{margin:10px 0 0;color:var(--ink);font-weight:700;font-size:.85rem}
+  .welcome .w-org{margin:4px 0 0;color:var(--muted);font-size:.85rem}
+  .welcome .w-org b{color:var(--ink)}
+  @media(max-height:700px){
+    .welcome .w-logo{width:min(145px,38vw)}
+    .welcome h2{font-size:1.4rem;margin-top:5px}
+    .welcome .w-sub{font-size:.86rem}
+    .welcome .w-photo{max-height:150px;min-height:70px;margin-top:9px}
+    .welcome .w-cta{min-height:48px;padding:11px 20px}
+    .welcome .w-orders{min-height:44px;padding:9px 20px}
+  }
+  /* Menu inferior: rótulos sem sobreposição nas outras abas */
+  .tabbar{background:#fffdf8}
+  .tab-btn{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 
   .closed-banner{background:#171310;border-radius:24px}
   .closed-banner p{color:#ffe9b8}
