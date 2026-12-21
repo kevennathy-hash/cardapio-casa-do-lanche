@@ -3,24 +3,50 @@ main = "worker-notify.js"
 compatibility_date = "2026-12-20"
 
 # Site estático (páginas, manifest, sw.js e APKs da raiz) servido como
-# assets; o Worker só entra antes em /notify (push OneSignal) e nas rotas
-# /pix/* (pagamento Pix via Mercado Pago), listadas uma a uma, e, para
-# qualquer outra rota que chegue nele, repassa para os assets.
+# assets. O Worker entra antes nestas rotas:
+# - APIs: /notify (push), /pix/* (Pix Mercado Pago), /pedido/criar;
+# - páginas e arquivos do site, só para ganharem os headers de segurança
+#   (CSP, anti-iframe, nosniff...) ao passar pelo Worker;
+# - /worker-notify.js, /wrangler.toml e /README.md, que o Worker responde
+#   404 — código-fonte e README não são mais servidos pelo site.
+# Os APKs NÃO estão na lista: download continua direto pelos assets.
 #
 # Segredos (cadastrar no Cloudflare, NUNCA neste arquivo nem no código):
 #   ONESIGNAL_REST_KEY             push OneSignal
 #   MERCADO_PAGO_ACCESS_TOKEN      token da conta Mercado Pago da loja
 #   FIREBASE_SERVICE_ACCOUNT_JSON  JSON da conta de serviço do Firebase
+#   MERCADO_PAGO_WEBHOOK_SECRET    OPCIONAL: assinatura secreta do webhook
+#                                  (painel do Mercado Pago); se cadastrado,
+#                                  o webhook passa a exigir assinatura
 [assets]
 directory = "."
 binding = "ASSETS"
-run_worker_first = ["/notify", "/pix/criar", "/pix/webhook", "/pix/status", "/pix/config"]
+run_worker_first = [
+  "/notify",
+  "/pix/criar",
+  "/pix/webhook",
+  "/pix/status",
+  "/pix/config",
+  "/pedido/criar",
+  "/",
+  "/index.html",
+  "/admin.html",
+  "/entregador.html",
+  "/sw.js",
+  "/manifest.webmanifest",
+  "/versoes.json",
+  "/icon.svg",
+  "/worker-notify.js",
+  "/wrangler.toml",
+  "/README.md",
+]
 
 # Push automático por horário para os clientes (abertura, 30 min antes de
 # fechar e fechamento) e expiração dos pedidos Pix vencidos. O cron roda a
 # cada 5 min (UTC); quem decide se é hora é o Worker, pelo relógio de São
 # Paulo e pela config da loja no Firestore (dias/horários/pausas editáveis
-# no Admin). Cada aviso só sai na janela de 5 min do seu horário, então não
-# duplica.
+# no Admin). Cada aviso só sai na janela de 5 min do seu horário e grava um
+# marcador em sistema/push_horario_<data>_<tipo>, então cron duplicado não
+# repete o push do dia.
 [triggers]
 crons = ["*/5 * * * *"]

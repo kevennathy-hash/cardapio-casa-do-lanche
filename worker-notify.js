@@ -14,6 +14,17 @@
 // (JSON da conta de serviço do Firebase) também vivem só no ambiente do
 // Cloudflare. Sem eles, /pix/criar responde 503 pix_nao_configurado,
 // /pix/config diz pixDisponivel=false e o resto do site continua normal.
+// MERCADO_PAGO_WEBHOOK_SECRET é OPCIONAL: se cadastrado (mesmo valor do
+// painel do Mercado Pago), o webhook exige assinatura válida; sem ele, o
+// webhook segue aceito porque a confirmação sempre reconsulta a API do MP.
+//
+// Endurecimento (auditoria 21/12/2026): headers de segurança em tudo que o
+// Worker serve, código/README fora do site (404), limite por IP nos
+// endpoints públicos, /notify conferindo o pedido no Firestore antes de
+// empurrar, loja aberta conferida no servidor em /pedido/criar, gravações
+// Pix condicionais à versão lida (sem push duplicado nem cancelar pago),
+// timeout em toda chamada externa e POST do navegador só com JSON e
+// origem do próprio site (webhook do MP isento dessa última).
 
 // App ID público do OneSignal (não é segredo; vai também nos APKs).
 const ONESIGNAL_APP_ID = "7b029df6-5a61-4512-bb5f-b09917ec1bba";
@@ -24,6 +35,13 @@ const ONESIGNAL_URL = "https://api.onesignal.com/notifications";
 // para canal criado no painel do OneSignal (UUID) — mandar o id do app
 // nesse campo faz o OneSignal recusar o envio inteiro.
 const ANDROID_CHANNEL_ID = "casa_do_lanche_urgente";
+// Canal novo (APKs cliente 1.9/Admin 1.8/Entregador 1.7+) com o toque
+// aprovado em res/raw/casa_do_lanche_toque.mp3. Canal existente nao muda
+// de som no Android, e aparelho com APK antigo nao tem este canal (push
+// seria descartado): por isso o envio e em fan-out pela tag toque=1,
+// que so o APK novo grava. Antigo recebe no canal urgente, como antes.
+const ANDROID_CHANNEL_TOQUE_ID = "casa_do_lanche_toque";
+const ANDROID_SOUND_TOQUE = "casa_do_lanche_toque";
 // Deep link: tocar na notificação leva à página correspondente. O destino
 // vai em data.destinoUrl e os APKs tratam o clique (OneSignal) abrindo a
 // WebView nessa URL; a página lê ?destino=&pedidoId= e navega para a
@@ -47,11 +65,173 @@ const TIPOS = new Set(["entrega", "retirada"]);
 const PEDIDO_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const NUMERO_RE = /^CL-\d{6}$/;
 
-function jsonResponse(body, status, extraHeaders) {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json; charset=utf-8", ...(extraHeaders || {}) },
+// CSP compatível com as páginas atuais (script/style inline do arquivo
+// único, SDK do Firebase no gstatic, fontes do Google, imagens base64 e
+// fotos https do cardápio, Firestore/Auth do Google). 'unsafe-inline' é
+// inevitável enquanto as páginas forem HTML único com script embutido;
+// mesmo assim a CSP bloqueia script de outra origem, iframe de terceiros
+// (frame-ancestors) e objetos embutidos. GPS e câmera liberados só para a
+// própria origem (checkout e foto do cliente).
+const CSP =
+  "default-src 'self'; " +
+  "script-src 'self' 'unsafe-inline' https://www.gstatic.com; " +
+  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; " +
+  "font-src 'self' data: https://fonts.gstatic.com; " +
+  "img-src 'self' data: blob: https:; " +
+  "connect-src 'self' https://firestore.googleapis.com " +
+  "https://identitytoolkit.googleapis.com https://securetoken.googleapis.com " +
+  "https://www.googleapis.com https://gen-lang-client-0007053652.firebaseapp.com; " +
+  "frame-src https://gen-lang-client-0007053652.firebaseapp.com; " +
+  "worker-src 'self'; manifest-src 'self'; media-src 'self' data: blob:; " +
+  "object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
+
+const HEADERS_SEGURANCA = {
+  "Content-Security-Policy": CSP,
+  "X-Frame-Options": "DENY",
+  "X-Content-Type-Options": "nosniff",
+  "Referrer-Policy": "same-origin",
+  "Permissions-Policy":
+    "geolocation=(self), camera=(self), microphone=(), payment=(), usb=()",
+  "Strict-Transport-Security": "max-age=31536000",
+};
+
+// Aplica os headers de segurança sem tocar em corpo/status (assets
+// inclusive: páginas, sw.js, manifest, versoes.json).
+function comHeadersSeguranca(resposta) {
+  const headers = new Headers(resposta.headers);
+  for (const [nome, valor] of Object.entries(HEADERS_SEGURANCA))
+    headers.set(nome, valor);
+  const semCorpo = [204, 205, 304].includes(resposta.status);
+  return new Response(semCorpo ? null : resposta.body, {
+    status: resposta.status,
+    statusText: resposta.statusText,
+    headers,
   });
+}
+
+function jsonResponse(body, status, extraHeaders) {
+  return comHeadersSeguranca(
+    new Response(JSON.stringify(body), {
+      status,
+      headers: {
+        "Content-Type": "application/json; charset=utf-8",
+        // Resposta de API (Pix/notify/pedido) nunca em cache: QR, status e
+        // confirmações são por pedido e mudam a cada minuto.
+        "Cache-Control": "no-store",
+        ...(extraHeaders || {}),
+      },
+    })
+  );
+}
+
+// Arquivos do repositório que nunca são servidos pelo site (código-fonte,
+// config de deploy e README com o desenho dos fluxos). O wrangler.toml
+// manda essas rotas para o Worker primeiro; aqui elas viram 404.
+const ARQUIVOS_BLOQUEADOS = new Set([
+  "/worker-notify.js",
+  "/worker-notify.js.map",
+  "/wrangler.toml",
+  "/wrangler.json",
+  "/wrangler.jsonc",
+  "/readme.md",
+  "/.assetsignore",
+  "/_headers",
+  "/_redirects",
+]);
+function caminhoBloqueado(pathname) {
+  const caminho = pathname.toLowerCase();
+  return (
+    ARQUIVOS_BLOQUEADOS.has(caminho) ||
+    caminho.startsWith("/.git/") ||
+    caminho === "/.git"
+  );
+}
+
+// --- Limite por IP (memória do isolate) ------------------------------------
+// Janela deslizante simples. É freio anti-spam, não garantia global: cada
+// isolate/PoP tem a sua memória e o mapa zera quando o isolate recicla.
+// Combinado com as conferências no Firestore, basta para tirar o abuso
+// ilimitado sem captcha e sem punir a loja (limites folgados p/ IP
+// compartilhado de operadora/Wi-Fi).
+const janelasPorIp = new Map();
+function ipDoRequest(request) {
+  const cf = request.headers.get("cf-connecting-ip");
+  if (cf && cf.trim()) return cf.trim();
+  const xff = request.headers.get("x-forwarded-for");
+  if (xff && xff.trim()) return xff.split(",")[0].trim();
+  return "sem-ip";
+}
+// Retorna null se pode seguir, ou a resposta 429 pronta.
+function limitarPorIp(request, rota, limite, janelaMs, agoraMs = Date.now()) {
+  const chave = rota + "|" + ipDoRequest(request);
+  const recentes = (janelasPorIp.get(chave) || []).filter(
+    (t) => agoraMs - t < janelaMs
+  );
+  if (recentes.length >= limite) {
+    janelasPorIp.set(chave, recentes);
+    const retryAposSeg = Math.max(
+      1,
+      Math.ceil((janelaMs - (agoraMs - recentes[0])) / 1000)
+    );
+    return jsonResponse(
+      { ok: false, erro: "limite_excedido" },
+      429,
+      { "Retry-After": String(retryAposSeg) }
+    );
+  }
+  recentes.push(agoraMs);
+  janelasPorIp.set(chave, recentes);
+  if (janelasPorIp.size > 5000) {
+    // Poda grosseira para o mapa não crescer sem fim num isolate longevo.
+    for (const [k, v] of janelasPorIp)
+      if (!v.length || agoraMs - v[v.length - 1] >= janelaMs)
+        janelasPorIp.delete(k);
+    if (janelasPorIp.size > 5000) janelasPorIp.clear();
+  }
+  return null;
+}
+
+// POST vindo do navegador (páginas/APKs): exige JSON de verdade e, quando
+// Origin/Referer vêm no pedido, que sejam do próprio site — um site
+// qualquer não dispara pedido/push a partir do navegador de um visitante.
+// Sem Origin/Referer (app, curl, teste) passa: quem barra abuso aí é o
+// limite por IP + conferência no banco. Webhook do MP é isento (chama de
+// servidor para servidor e tem a própria assinatura opcional).
+// Retorna null se pode seguir, ou a resposta de erro pronta.
+function validarPostNavegador(request) {
+  const tipo = (request.headers.get("content-type") || "")
+    .split(";")[0]
+    .trim()
+    .toLowerCase();
+  if (tipo !== "application/json")
+    return jsonResponse({ ok: false, erro: "content_type_invalido" }, 415);
+  const origemPropria = new URL(request.url).origin;
+  for (const nome of ["origin", "referer"]) {
+    const valor = request.headers.get(nome);
+    if (!valor) continue;
+    let origem = "";
+    try {
+      origem = new URL(valor).origin;
+    } catch {
+      origem = "";
+    }
+    if (origem !== origemPropria)
+      return jsonResponse({ ok: false, erro: "origem_invalida" }, 403);
+  }
+  return null;
+}
+
+// fetch externo com teto de tempo: Firestore/MP/OneSignal pendurados não
+// seguram o pedido do cliente nem o cron. O relógio para quando os
+// cabeçalhos chegam (a leitura do corpo segue livre).
+async function fetchComTimeout(url, opcoes = {}, timeoutMs = 10000) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...opcoes, signal: ctrl.signal });
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 // Valida o corpo recebido. Só campos conhecidos e formatos fechados:
@@ -179,30 +359,48 @@ export function montarAviso({ evento, pedidoId, numero, status, tipo, autor }) {
 
 // Payloads da API do OneSignal (filtro por tag): 1 para os eventos de
 // pedido, 2 para chat_mensagem (os outros dois papéis).
+// Fan-out do toque: aparelho novo (tag toque=1) recebe no canal com o
+// som proprio; aparelho antigo (sem a tag) recebe no canal urgente de
+// sempre. AND tem prioridade sobre OR nos filtros do OneSignal.
+function comFanOutToque(base, filtrosBase) {
+  const toque = { field: "tag", key: "toque", relation: "=", value: "1" };
+  const semToque = { field: "tag", key: "toque", relation: "not_exists" };
+  const juntar = (cond) => filtrosBase.flatMap((f, i) =>
+    f.operator === "OR" ? [f] : [f, { operator: "AND" }, cond]);
+  return [
+    { ...base, existing_android_channel_id: ANDROID_CHANNEL_TOQUE_ID,
+      android_sound: ANDROID_SOUND_TOQUE, filters: juntar(toque) },
+    { ...base, existing_android_channel_id: ANDROID_CHANNEL_ID,
+      filters: juntar(semToque) },
+  ];
+}
+
 export function montarPayloads(dados) {
   const avisos = montarAviso(dados);
-  return (Array.isArray(avisos) ? avisos : [avisos]).map((aviso) => ({
-    app_id: ONESIGNAL_APP_ID,
-    existing_android_channel_id: ANDROID_CHANNEL_ID,
-    priority: 10,
-    // Cliente: tag única pedido_id (legado) OU tag por pedido
-    // pedido_<id>=1 (vários pedidos em andamento no mesmo aparelho).
-    filters: aviso.tagKey === "pedido_id"
+  return (Array.isArray(avisos) ? avisos : [avisos]).flatMap((aviso) => {
+    const base = {
+      app_id: ONESIGNAL_APP_ID,
+      priority: 10,
+      headings: { en: aviso.titulo, pt: aviso.titulo },
+      contents: { en: aviso.mensagem, pt: aviso.mensagem },
+      data: {
+        evento: dados.evento,
+        destinoUrl: destinoUrl(aviso.papelDestino || "cliente", dados.evento, dados.pedidoId),
+        pedidoId: dados.pedidoId,
+        numero: dados.numero,
+        ...(dados.status ? { status: dados.status } : {}),
+        ...(dados.autor ? { autor: dados.autor } : {}),
+      },
+    };
+    // Cliente: tag unica pedido_id (legado) OU tag por pedido
+    // pedido_<id>=1 (varios pedidos em andamento no mesmo aparelho).
+    const filtros = aviso.tagKey === "pedido_id"
       ? [{ field: "tag", key: "pedido_id", relation: "=", value: aviso.tagValue },
          { operator: "OR" },
          { field: "tag", key: "pedido_" + aviso.tagValue, relation: "=", value: "1" }]
-      : [{ field: "tag", key: aviso.tagKey, relation: "=", value: aviso.tagValue }],
-    headings: { en: aviso.titulo, pt: aviso.titulo },
-    contents: { en: aviso.mensagem, pt: aviso.mensagem },
-    data: {
-      evento: dados.evento,
-      destinoUrl: destinoUrl(aviso.papelDestino || "cliente", dados.evento, dados.pedidoId),
-      pedidoId: dados.pedidoId,
-      numero: dados.numero,
-      ...(dados.status ? { status: dados.status } : {}),
-      ...(dados.autor ? { autor: dados.autor } : {}),
-    },
-  }));
+      : [{ field: "tag", key: aviso.tagKey, relation: "=", value: aviso.tagValue }];
+    return comFanOutToque(base, filtros);
+  });
 }
 
 export function montarPayload(dados) {
@@ -285,11 +483,18 @@ export function parseCamposFirestore(fields) {
   return out;
 }
 
-// Documento REST -> {id, dados}. null se não for um documento.
+// Documento REST -> {id, dados, updateTime, name}. null se não for um
+// documento. updateTime é a versão lida: gravação condicional usa ele como
+// trava contra corrida webhook/cron/status (item 11 da auditoria).
 export function parseDocumentoFirestore(doc) {
   if (!doc || typeof doc !== "object" || Array.isArray(doc)) return null;
   const nome = typeof doc.name === "string" ? doc.name : "";
-  return { id: nome ? nome.split("/").pop() : "", dados: parseCamposFirestore(doc.fields) };
+  return {
+    id: nome ? nome.split("/").pop() : "",
+    dados: parseCamposFirestore(doc.fields),
+    updateTime: typeof doc.updateTime === "string" ? doc.updateTime : null,
+    name: nome || null,
+  };
 }
 
 // JS -> valor REST do Firestore (inverso do parse acima).
@@ -514,6 +719,50 @@ export function atualizacoesExpiracaoPix(pedido, agoraMs = Date.now()) {
   };
 }
 
+// Comprovante Pix gravado no pedido quando o pagamento confirma: valor
+// pago (centavos), data/hora da confirmação, ID do pagamento/order, nome
+// do pagador (quando a API do MP fornece) e método. Só entra campo com
+// valor válido — pedido Pix antigo sem esses campos continua exibindo o
+// selo "Pago no Pix" com o que tiver (total/pagoEm/pagamentoId).
+export function extrairComprovantePix(pagamento, agoraMs = Date.now()) {
+  const pag = pagamento && typeof pagamento === "object" ? pagamento : {};
+  const transacao =
+    pag.transactions && Array.isArray(pag.transactions.payments)
+      ? pag.transactions.payments[0]
+      : null;
+  const comprovante = { pixMetodo: "pix" };
+
+  const valor = Number(pag.transaction_amount);
+  if (Number.isFinite(valor) && valor > 0)
+    comprovante.pixValorPagoCentavos = Math.round(valor * 100);
+
+  // Hora da confirmação: date_approved da API quando houver; senão o
+  // instante em que o Worker confirmou (webhook/status/cron).
+  const aprovadoMs = Date.parse(
+    pag.date_approved || pag.dateApproved || pag.approved_date || ""
+  );
+  comprovante.pixConfirmadoEm = new Date(
+    Number.isFinite(aprovadoMs) && aprovadoMs > 0 ? aprovadoMs : agoraMs
+  );
+
+  if (pag.id !== undefined && pag.id !== null && String(pag.id).trim())
+    comprovante.pixPagamentoId = String(pag.id).trim().slice(0, 80);
+
+  // Nome do pagador: payer da order/pagamento (first/last ou name).
+  const pagador =
+    (pag.payer && typeof pag.payer === "object" && pag.payer) ||
+    (transacao && transacao.payer && typeof transacao.payer === "object" && transacao.payer) ||
+    {};
+  const nome = [pagador.first_name, pagador.last_name]
+    .filter((parte) => typeof parte === "string" && parte.trim())
+    .join(" ")
+    .trim() || (typeof pagador.name === "string" ? pagador.name.trim() : "");
+  if (nome)
+    comprovante.pixPagadorNome = nome.replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, 80);
+
+  return comprovante;
+}
+
 // Decisão pura de sincronização pedido x pagamento do MP. Retorna a ação,
 // as atualizações a gravar (ou null = nada a fazer, ex.: webhook duplicado)
 // e se deve disparar os pushes. Quem chama grava e envia.
@@ -557,6 +806,8 @@ export function decidirSincronizacaoPix({ pedido, pagamento, agoraMs = Date.now(
     if (!validarValorPagamento(p.total, pag.transaction_amount))
       return divergente("valor_divergente");
 
+    const comprovante = extrairComprovantePix(pag, agoraMs);
+
     if (p.status === "aguardando_pagamento" || p.status === "cancelado") {
       // Transição que libera o pedido (inclusive resgate de expirado que
       // pagou). É só aqui que os pushes saem — duplicado não repete.
@@ -566,6 +817,7 @@ export function decidirSincronizacaoPix({ pedido, pagamento, agoraMs = Date.now(
           status: "aguardando",
           pagamentoStatus: "pago",
           pagoEm: new Date(agoraMs),
+          ...comprovante,
           historico: anexarHistorico(p, { status: "aguardando", em: agoraMs, por: "pix" }),
           ...comPagamentoId,
         },
@@ -583,8 +835,22 @@ export function decidirSincronizacaoPix({ pedido, pagamento, agoraMs = Date.now(
         atualizacoes: {
           pagamentoStatus: "pago",
           pagoEm: new Date(agoraMs),
+          ...comprovante,
           ...comPagamentoId,
         },
+        pagamentoStatusFinal: "pago",
+      };
+    }
+    if (
+      p.pagamentoStatus === "pago" &&
+      (!p.pixValorPagoCentavos || !p.pixConfirmadoEm || !p.pixPagamentoId)
+    ) {
+      // Pedido pago antes do comprovante existir: completa os campos na
+      // próxima sincronização (webhook/status/cron), sem push novo.
+      return {
+        ...base,
+        acao: "aprovado",
+        atualizacoes: { ...comprovante, ...comPagamentoId },
         pagamentoStatusFinal: "pago",
       };
     }
@@ -682,10 +948,9 @@ export function parseContaServico(env) {
   const clientEmail = typeof dados.client_email === "string" ? dados.client_email.trim() : "";
   const privateKey = typeof dados.private_key === "string" ? dados.private_key : "";
   if (!clientEmail.includes("@") || !privateKey.includes("BEGIN PRIVATE KEY")) return null;
-  const tokenUri =
-    typeof dados.token_uri === "string" && dados.token_uri.startsWith("https://")
-      ? dados.token_uri
-      : "https://oauth2.googleapis.com/token";
+  // token_uri só o oficial do Google: um segredo adulterado não aponta a
+  // troca do JWT (assinado com a chave da conta) para servidor de terceiro.
+  const tokenUri = "https://oauth2.googleapis.com/token";
   return { client_email: clientEmail, private_key: privateKey, token_uri: tokenUri };
 }
 
@@ -761,7 +1026,7 @@ async function obterTokenFirestore(env, agoraMs = Date.now()) {
 
   let resp;
   try {
-    resp = await fetch(conta.token_uri, {
+    resp = await fetchComTimeout(conta.token_uri, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({
@@ -803,7 +1068,7 @@ async function lerPedidoFirestore(pedidoId, env, { exigirAuth = false } = {}) {
   }
   let resp;
   try {
-    resp = await fetch(urlPedidoFirestore(pedidoId), { headers });
+    resp = await fetchComTimeout(urlPedidoFirestore(pedidoId), { headers });
   } catch {
     throw erroComCodigo("firestore_indisponivel", 502);
   }
@@ -812,18 +1077,29 @@ async function lerPedidoFirestore(pedidoId, env, { exigirAuth = false } = {}) {
   const doc = await resp.json().catch(() => null);
   const parsed = parseDocumentoFirestore(doc);
   if (!parsed) throw erroComCodigo("firestore_indisponivel", 502);
-  return { id: parsed.id || pedidoId, dados: parsed.dados };
+  return { id: parsed.id || pedidoId, dados: parsed.dados, updateTime: parsed.updateTime };
 }
 
 // PATCH autenticado só dos campos informados (updateMask) + atualizadoEm.
-async function atualizarPedidoFirestore(pedidoId, atualizacoes, env, agoraMs = Date.now()) {
+// Com updateTime (versão lida), a gravação é CONDICIONAL: se webhook, cron
+// e consulta de status decidirem ao mesmo tempo a partir da mesma leitura,
+// só o primeiro grava; os outros recebem "conflito_versao", relêem e
+// redecidem — sem push duplicado e sem cancelar pedido que acabou de pagar.
+async function atualizarPedidoFirestore(
+  pedidoId,
+  atualizacoes,
+  env,
+  agoraMs = Date.now(),
+  { updateTime = null } = {}
+) {
   const campos = { ...atualizacoes, atualizadoEm: new Date(agoraMs) };
   const params = new URLSearchParams();
   for (const chave of Object.keys(campos)) params.append("updateMask.fieldPaths", chave);
+  if (updateTime) params.set("currentDocument.updateTime", updateTime);
   const token = await obterTokenFirestore(env, agoraMs);
   let resp;
   try {
-    resp = await fetch(`${urlPedidoFirestore(pedidoId)}?${params.toString()}`, {
+    resp = await fetchComTimeout(`${urlPedidoFirestore(pedidoId)}?${params.toString()}`, {
       method: "PATCH",
       headers: {
         "Content-Type": "application/json; charset=utf-8",
@@ -834,70 +1110,155 @@ async function atualizarPedidoFirestore(pedidoId, atualizacoes, env, agoraMs = D
   } catch {
     throw erroComCodigo("firestore_indisponivel", 502);
   }
-  if (!resp.ok) throw erroComCodigo("firestore_indisponivel", 502);
-  return campos;
+  if (!resp.ok) {
+    // Precondition falhou = documento mudou desde a leitura.
+    if (updateTime && [400, 409, 412].includes(resp.status))
+      throw erroComCodigo("conflito_versao", 409);
+    throw erroComCodigo("firestore_indisponivel", 502);
+  }
+  const doc = await resp.json().catch(() => null);
+  return {
+    campos,
+    updateTime: doc && typeof doc.updateTime === "string" ? doc.updateTime : null,
+  };
+}
+
+// Pedidos por status, paginando além dos 50 (cron não pode deixar fila
+// para trás: expiração Pix, correção de valores e limpeza de chat).
+// Ordena pelo mais antigo (criadoEmMs); isso pede índice composto
+// status+criadoEmMs no Firestore — sem o índice a consulta ordenada falha
+// e caímos para paginar por __name__ (sem índice novo, ordem qualquer,
+// mas alcança todos até o teto de páginas). Criar o índice no console
+// (status ASC, criadoEmMs ASC) deixa o cron sempre no caminho ordenado.
+async function consultarPedidosPorStatus(
+  env,
+  statuses,
+  { maxPaginas = 20, tamanhoPagina = 50 } = {}
+) {
+  const token = await obterTokenFirestore(env);
+  const where = {
+    fieldFilter: {
+      field: { fieldPath: "status" },
+      op: "IN",
+      value: {
+        arrayValue: { values: statuses.map((s) => ({ stringValue: s })) },
+      },
+    },
+  };
+  const rodar = async (ordenadoPorData) => {
+    const todos = [];
+    let cursor = null;
+    for (let pagina = 0; pagina < maxPaginas; pagina++) {
+      const structuredQuery = {
+        from: [{ collectionId: "pedidos" }],
+        where,
+        orderBy: ordenadoPorData
+          ? [
+              { field: { fieldPath: "criadoEmMs" }, direction: "ASCENDING" },
+              { field: { fieldPath: "__name__" }, direction: "ASCENDING" },
+            ]
+          : [{ field: { fieldPath: "__name__" }, direction: "ASCENDING" }],
+        limit: tamanhoPagina,
+      };
+      if (cursor) structuredQuery.startAt = { values: cursor, before: false };
+      let resp;
+      try {
+        resp = await fetchComTimeout(`${FIRESTORE_DOCUMENTS_URL}:runQuery`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json; charset=utf-8",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ structuredQuery }),
+        });
+      } catch {
+        throw erroComCodigo("firestore_indisponivel", 502);
+      }
+      if (!resp.ok) throw erroComCodigo("firestore_indisponivel", 502);
+      const linhas = await resp.json().catch(() => []);
+      const docs = (Array.isArray(linhas) ? linhas : [])
+        .map((linha) => parseDocumentoFirestore(linha && linha.document))
+        .filter((doc) => doc && doc.id && doc.name);
+      for (const doc of docs)
+        todos.push({
+          id: doc.id,
+          dados: doc.dados,
+          updateTime: doc.updateTime,
+          name: doc.name,
+        });
+      if (docs.length < tamanhoPagina) break;
+      const ultimo = docs[docs.length - 1];
+      cursor = ordenadoPorData
+        ? [
+            {
+              integerValue: String(
+                Math.round(Number(ultimo.dados.criadoEmMs) || 0)
+              ),
+            },
+            { referenceValue: ultimo.name },
+          ]
+        : [{ referenceValue: ultimo.name }];
+    }
+    return todos;
+  };
+  try {
+    return await rodar(true);
+  } catch (erro) {
+    // Sem índice composto a ordenada é recusada: pagina por nome mesmo.
+    console.log("cron: consulta ordenada falhou, paginando por nome");
+    return rodar(false);
+  }
 }
 
 // Pedidos aguardando_pagamento (para o cron expirar os vencidos).
 async function consultarPedidosAguardandoPagamento(env) {
-  const token = await obterTokenFirestore(env);
-  let resp;
-  try {
-    resp = await fetch(`${FIRESTORE_DOCUMENTS_URL}:runQuery`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json; charset=utf-8",
-        Authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify({
-        structuredQuery: {
-          from: [{ collectionId: "pedidos" }],
-          where: {
-            fieldFilter: {
-              field: { fieldPath: "status" },
-              op: "EQUAL",
-              value: { stringValue: "aguardando_pagamento" },
-            },
-          },
-          limit: 50,
-        },
-      }),
-    });
-  } catch {
-    throw erroComCodigo("firestore_indisponivel", 502);
-  }
-  if (!resp.ok) throw erroComCodigo("firestore_indisponivel", 502);
-  const linhas = await resp.json().catch(() => []);
-  if (!Array.isArray(linhas)) return [];
-  return linhas
-    .map((linha) => parseDocumentoFirestore(linha && linha.document))
-    .filter((doc) => doc && doc.id)
-    .map((doc) => ({ id: doc.id, dados: doc.dados }));
+  return consultarPedidosPorStatus(env, ["aguardando_pagamento"]);
 }
 
 // --- Mercado Pago -------------------------------------------------------------
 
+// Cache curtíssimo (3s) + deduplicação de consultas simultâneas ao MP:
+// rajada de /pix/status, webhook e cron sobre a mesma cobrança vira uma
+// consulta só, sem atrasar a confirmação (o polling do cliente é de 5s e
+// a sincronização é idempotente). Erro não entra no cache.
+const cacheConsultaMp = new Map(); // id -> {expiraEmMs, pagamento}
+const consultaMpEmAndamento = new Map(); // id -> Promise
 async function consultarPagamentoMercadoPago(pagamentoId, env) {
   const id = String(pagamentoId);
-  const ehOrder = id.startsWith("ORD");
-  let resp;
+  const agoraMs = Date.now();
+  const emCache = cacheConsultaMp.get(id);
+  if (emCache && emCache.expiraEmMs > agoraMs) return emCache.pagamento;
+  if (consultaMpEmAndamento.has(id)) return consultaMpEmAndamento.get(id);
+  const promessa = (async () => {
+    const ehOrder = id.startsWith("ORD");
+    let resp;
+    try {
+      resp = await fetchComTimeout(
+        `${ehOrder ? MERCADO_PAGO_ORDERS_URL : MERCADO_PAGO_PAYMENTS_URL}/${encodeURIComponent(id)}`,
+        { headers: { Authorization: `Bearer ${tokenMercadoPago(env)}` } }
+      );
+    } catch {
+      throw erroComCodigo("mercado_pago_indisponivel", 502);
+    }
+    if (!resp.ok) throw erroComCodigo("mercado_pago_indisponivel", 502);
+    const dados = await resp.json();
+    const pagamento = ehOrder ? normalizarOrderMercadoPago(dados) : dados;
+    cacheConsultaMp.set(id, { expiraEmMs: Date.now() + 3000, pagamento });
+    if (cacheConsultaMp.size > 500) cacheConsultaMp.clear();
+    return pagamento;
+  })();
+  consultaMpEmAndamento.set(id, promessa);
   try {
-    resp = await fetch(
-      `${ehOrder ? MERCADO_PAGO_ORDERS_URL : MERCADO_PAGO_PAYMENTS_URL}/${encodeURIComponent(id)}`,
-      { headers: { Authorization: `Bearer ${tokenMercadoPago(env)}` } }
-    );
-  } catch {
-    throw erroComCodigo("mercado_pago_indisponivel", 502);
+    return await promessa;
+  } finally {
+    consultaMpEmAndamento.delete(id);
   }
-  if (!resp.ok) throw erroComCodigo("mercado_pago_indisponivel", 502);
-  const dados = await resp.json();
-  return ehOrder ? normalizarOrderMercadoPago(dados) : dados;
 }
 
 async function criarPagamentoMercadoPago(payload, pedidoId, env) {
   let resp;
   try {
-    resp = await fetch(MERCADO_PAGO_ORDERS_URL, {
+    resp = await fetchComTimeout(MERCADO_PAGO_ORDERS_URL, {
       method: "POST",
       headers: {
         "Content-Type": "application/json; charset=utf-8",
@@ -917,40 +1278,92 @@ async function criarPagamentoMercadoPago(payload, pedidoId, env) {
   return normalizarOrderMercadoPago(await resp.json());
 }
 
-// Aplica a decisão de sincronização: grava no Firestore e dispara os pushes
-// da transição (falha de push não desfaz nada, só registra).
-async function sincronizarPedidoComPagamento({ pedidoId, pedido, pagamento, env, agoraMs }) {
-  const decisao = decidirSincronizacaoPix({ pedido, pagamento, agoraMs });
-  let atualizado = pedido;
-  if (decisao.atualizacoes) {
-    await atualizarPedidoFirestore(pedidoId, decisao.atualizacoes, env, agoraMs);
-    atualizado = { ...pedido, ...decisao.atualizacoes };
+// Aplica a decisão de sincronização: grava no Firestore (condicional à
+// versão lida) e dispara os pushes da transição — só quem vence a gravação
+// empurra, então webhook+status+cron simultâneos não duplicam o aviso.
+// Em conflito de versão, relê o pedido e redecide (a transição pode já ter
+// sido feita pelo outro caminho). Falha de push não desfaz nada.
+async function sincronizarPedidoComPagamento({
+  pedidoId,
+  pedido,
+  pagamento,
+  env,
+  agoraMs,
+  updateTime = null,
+}) {
+  let atual = pedido;
+  let versao = updateTime;
+  let decisao = decidirSincronizacaoPix({ pedido: atual, pagamento, agoraMs });
+  for (let tentativa = 0; decisao.atualizacoes && tentativa < 3; tentativa++) {
+    try {
+      const gravado = await atualizarPedidoFirestore(
+        pedidoId,
+        decisao.atualizacoes,
+        env,
+        agoraMs,
+        { updateTime: versao }
+      );
+      atual = { ...atual, ...decisao.atualizacoes };
+      versao = gravado.updateTime || versao;
+      break;
+    } catch (erro) {
+      if (!erro || erro.codigo !== "conflito_versao" || tentativa === 2) throw erro;
+      const registro = await lerPedidoFirestore(pedidoId, env, { exigirAuth: true });
+      if (!registro) throw erroComCodigo("firestore_indisponivel", 502);
+      atual = registro.dados;
+      versao = registro.updateTime;
+      decisao = decidirSincronizacaoPix({ pedido: atual, pagamento, agoraMs });
+      // Outra via já fez a transição: decisão nova vem sem push.
+      if (!decisao.atualizacoes) break;
+    }
   }
-  const numero = numeroValido(atualizado.numero);
+  const numero = numeroValido(atual.numero);
   if (decisao.pushAdmin) {
-    const r = await enviarPush(
-      montarPayload({ evento: "pedido_novo", pedidoId, numero, status: "", tipo: "" }),
+    const r = await enviarPayloads(
+      montarPayloads({ evento: "pedido_novo", pedidoId, numero, status: "", tipo: "" }),
       env
     );
     if (!r.ok) console.log("pix: push pedido_novo falhou:", JSON.stringify(r));
   }
   if (decisao.pushClienteConfirmado) {
-    const r = await enviarPush(
-      montarPayload({ evento: "pagamento_confirmado", pedidoId, numero, status: "", tipo: "" }),
+    const r = await enviarPayloads(
+      montarPayloads({ evento: "pagamento_confirmado", pedidoId, numero, status: "", tipo: "" }),
       env
     );
     if (!r.ok) console.log("pix: push pagamento_confirmado falhou:", JSON.stringify(r));
   }
-  return { decisao, pedido: atualizado };
+  return { decisao, pedido: atual, updateTime: versao };
 }
 
-// Expira o pedido se estiver aguardando_pagamento e vencido.
-async function expirarPedidoSeVencido({ pedidoId, pedido, env, agoraMs }) {
-  if (!decidirExpiracaoPix(pedido, agoraMs).expirado) return { expirou: false, pedido };
-  const atualizacoes = atualizacoesExpiracaoPix(pedido, agoraMs);
-  if (!atualizacoes) return { expirou: false, pedido };
-  await atualizarPedidoFirestore(pedidoId, atualizacoes, env, agoraMs);
-  return { expirou: true, pedido: { ...pedido, ...atualizacoes } };
+// Expira o pedido se estiver aguardando_pagamento e vencido. Gravação
+// condicional: se o pagamento caiu no meio do caminho (webhook liberou o
+// pedido), o conflito faz reler e NÃO cancelar pedido pago.
+async function expirarPedidoSeVencido({ pedidoId, pedido, env, agoraMs, updateTime = null }) {
+  let atual = pedido;
+  let versao = updateTime;
+  for (let tentativa = 0; tentativa < 3; tentativa++) {
+    if (!decidirExpiracaoPix(atual, agoraMs).expirado)
+      return { expirou: false, pedido: atual, updateTime: versao };
+    const atualizacoes = atualizacoesExpiracaoPix(atual, agoraMs);
+    if (!atualizacoes) return { expirou: false, pedido: atual, updateTime: versao };
+    try {
+      const gravado = await atualizarPedidoFirestore(pedidoId, atualizacoes, env, agoraMs, {
+        updateTime: versao,
+      });
+      return {
+        expirou: true,
+        pedido: { ...atual, ...atualizacoes },
+        updateTime: gravado.updateTime || versao,
+      };
+    } catch (erro) {
+      if (!erro || erro.codigo !== "conflito_versao" || tentativa === 2) throw erro;
+      const registro = await lerPedidoFirestore(pedidoId, env, { exigirAuth: true });
+      if (!registro) throw erroComCodigo("firestore_indisponivel", 502);
+      atual = registro.dados;
+      versao = registro.updateTime;
+    }
+  }
+  return { expirou: false, pedido: atual, updateTime: versao };
 }
 
 // Cron: expira pedidos Pix vencidos. Antes de cancelar, sincroniza com o MP
@@ -969,10 +1382,11 @@ export async function expirarPedidosPixVencidos(env, agoraMs = Date.now()) {
     return { verificados: 0, expirados: 0 };
   }
   let expirados = 0;
-  for (const { id, dados } of pedidos) {
+  for (const { id, dados, updateTime } of pedidos) {
     try {
       if (!decidirExpiracaoPix(dados, agoraMs).expirado) continue;
       let atual = dados;
+      let versao = updateTime;
       if (dados.pagamentoId && tokenMercadoPago(env)) {
         let pagamento;
         try {
@@ -987,14 +1401,17 @@ export async function expirarPedidosPixVencidos(env, agoraMs = Date.now()) {
           pagamento,
           env,
           agoraMs,
+          updateTime: versao,
         });
         atual = sync.pedido;
+        versao = sync.updateTime;
       }
       const resultado = await expirarPedidoSeVencido({
         pedidoId: id,
         pedido: atual,
         env,
         agoraMs,
+        updateTime: versao,
       });
       if (resultado.expirou) expirados++;
     } catch (erro) {
@@ -1038,21 +1455,17 @@ function dadosRespostaPix(pedidoId, pedido, pagamento, agoraMs) {
     pedido.pagamentoStatus === "pendente"
       ? extrairQrPix(pagamento)
       : { qrCode: null, qrCodeBase64: null, ticketUrl: null };
+  // Resposta mínima: só o que a página usa. Sem pagamentoId/ticketUrl —
+  // ID de cobrança na mão de estranho vira oráculo no MP.
   return {
     ok: true,
     pedidoId,
     numero: pedido.numero || null,
     total: Number.isFinite(pedido.total) ? pedido.total : null,
-    pagamentoId:
-      pedido.pagamentoId ||
-      (pagamento && pagamento.id !== undefined && pagamento.id !== null
-        ? String(pagamento.id)
-        : null),
     status: pedido.status || null,
     pagamentoStatus: pedido.pagamentoStatus || null,
     qrCode: qr.qrCode,
     qrCodeBase64: qr.qrCodeBase64,
-    ticketUrl: qr.ticketUrl,
     expiraEmMs,
     expirado,
   };
@@ -1061,6 +1474,8 @@ function dadosRespostaPix(pedidoId, pedido, pagamento, agoraMs) {
 function handlePixConfig(request, env) {
   if (request.method !== "GET")
     return jsonResponse({ ok: false, erro: "metodo_nao_permitido" }, 405, { Allow: "GET" });
+  const limite = limitarPorIp(request, "pix_config", 60, 60 * 1000);
+  if (limite) return limite;
   // Só o booleano: nenhum segredo ou pista de qual falta.
   return jsonResponse(
     { ok: true, pixDisponivel: pixConfigurado(env), expiracaoMinutos: 15 },
@@ -1068,9 +1483,67 @@ function handlePixConfig(request, env) {
   );
 }
 
+// Item 13: cobrança Pix nunca nasce de total não conferido. Pedido criado
+// por fora do servidor (fallback direto, valorValidado != true) tem os
+// valores recalculados do cardápio e gravados ANTES de cobrar; se não der
+// para recalcular (item sumiu/esgotou/abaixo do mínimo), recusa cobrar.
+// Se já existe cobrança com total divergente do oficial, não libera nem
+// cobra de novo: marca valorSuspeito para revisão manual da loja.
+async function conferirValoresAntesDoPix(pedidoId, pedido, updateTime, env, agoraMs) {
+  if (pedido.valorValidado === true) return { pedido, updateTime };
+  const cardapio = await lerCardapioFirestore(env);
+  if (!cardapio) throw erroComCodigo("firestore_indisponivel", 502);
+  const valores = recalcularValoresPedido(
+    pedido.itens,
+    pedido.tipo === "retirada" ? "retirada" : "entrega",
+    cardapio.produtos,
+    cardapio.config
+  );
+  if (!valores.ok) throw erroComCodigo("valores_nao_conferidos", 422);
+  if (pedido.pagamentoId && valores.total !== Math.round(Number(pedido.total) || 0)) {
+    try {
+      await atualizarPedidoFirestore(
+        pedidoId,
+        { valorSuspeito: true },
+        env,
+        agoraMs,
+        { updateTime }
+      );
+    } catch {
+      // Marcar é só sinalização; a recusa abaixo é o que protege.
+    }
+    throw erroComCodigo("valores_nao_conferidos", 409);
+  }
+  const correcao = {
+    itens: valores.itens,
+    subtotal: valores.subtotal,
+    taxa: valores.taxa,
+    total: valores.total,
+    valorValidado: true,
+    origemValores: "servidor",
+  };
+  try {
+    const gravado = await atualizarPedidoFirestore(pedidoId, correcao, env, agoraMs, {
+      updateTime,
+    });
+    return { pedido: { ...pedido, ...correcao }, updateTime: gravado.updateTime || updateTime };
+  } catch (erro) {
+    if (erro && erro.codigo === "conflito_versao") {
+      const registro = await lerPedidoFirestore(pedidoId, env, { exigirAuth: true });
+      if (registro && registro.dados.valorValidado === true)
+        return { pedido: registro.dados, updateTime: registro.updateTime };
+    }
+    throw erroComCodigo("firestore_indisponivel", 502);
+  }
+}
+
 async function handlePixCriar(request, env) {
   if (request.method !== "POST")
     return jsonResponse({ ok: false, erro: "metodo_nao_permitido" }, 405, { Allow: "POST" });
+  const invalido = validarPostNavegador(request);
+  if (invalido) return invalido;
+  const limite = limitarPorIp(request, "pix_criar", 10, 60 * 1000);
+  if (limite) return limite;
   if (!pixConfigurado(env))
     return jsonResponse({ ok: false, erro: "pix_nao_configurado" }, 503);
 
@@ -1088,14 +1561,29 @@ async function handlePixCriar(request, env) {
   }
   if (!registro) return jsonResponse({ ok: false, erro: "pedido_nao_encontrado" }, 404);
   let pedido = registro.dados;
+  let versao = registro.updateTime;
 
   if (pedido.status !== "aguardando_pagamento" && pedido.status !== "cancelado")
-    return jsonResponse(
-      { ok: false, erro: "status_invalido", statusAtual: pedido.status || null },
-      409
-    );
+    return jsonResponse({ ok: false, erro: "status_invalido" }, 409);
   if (pedido.pagamento !== "pix" && pedido.formaPagamento !== "pix")
     return jsonResponse({ ok: false, erro: "pagamento_nao_pix" }, 409);
+  // Total não conferido não vira cobrança (recalcula ou recusa).
+  try {
+    const conferido = await conferirValoresAntesDoPix(
+      pedidoId,
+      pedido,
+      versao,
+      env,
+      agoraMs
+    );
+    pedido = conferido.pedido;
+    versao = conferido.updateTime;
+  } catch (erro) {
+    return jsonResponse(
+      { ok: false, erro: (erro && erro.codigo) || "valores_nao_conferidos" },
+      (erro && erro.status) || 422
+    );
+  }
   if (!Number.isFinite(pedido.total) || Math.round(pedido.total) !== pedido.total || pedido.total <= 0)
     return jsonResponse({ ok: false, erro: "total_invalido" }, 422);
   if (!emailValido(resolverEmailCliente(pedido)))
@@ -1120,8 +1608,10 @@ async function handlePixCriar(request, env) {
         pagamento,
         env,
         agoraMs,
+        updateTime: versao,
       });
       pedido = sync.pedido;
+      versao = sync.updateTime;
     } catch {
       return jsonResponse({ ok: false, erro: "firestore_indisponivel" }, 502);
     }
@@ -1131,18 +1621,13 @@ async function handlePixCriar(request, env) {
       const recusado =
         pedido.pagamentoStatus === "recusado" || pedido.pagamentoStatus === "cancelado";
       return jsonResponse(
-        {
-          ok: false,
-          erro: recusado && !expirado ? "pagamento_recusado" : "pedido_expirado",
-          statusAtual: pedido.status,
-          pagamentoStatus: pedido.pagamentoStatus || null,
-        },
+        { ok: false, erro: recusado && !expirado ? "pagamento_recusado" : "pedido_expirado" },
         recusado && !expirado ? 409 : 410
       );
     }
     if (expirado) {
       try {
-        await expirarPedidoSeVencido({ pedidoId, pedido, env, agoraMs });
+        await expirarPedidoSeVencido({ pedidoId, pedido, env, agoraMs, updateTime: versao });
       } catch {
         return jsonResponse({ ok: false, erro: "firestore_indisponivel" }, 502);
       }
@@ -1156,7 +1641,7 @@ async function handlePixCriar(request, env) {
     return jsonResponse({ ok: false, erro: "pedido_cancelado" }, 410);
   if (expirado) {
     try {
-      await expirarPedidoSeVencido({ pedidoId, pedido, env, agoraMs });
+      await expirarPedidoSeVencido({ pedidoId, pedido, env, agoraMs, updateTime: versao });
     } catch {
       return jsonResponse({ ok: false, erro: "firestore_indisponivel" }, 502);
     }
@@ -1196,7 +1681,8 @@ async function handlePixCriar(request, env) {
         pixExpiraEmMs: expiraEmFinalMs,
       },
       env,
-      agoraMs
+      agoraMs,
+      { updateTime: versao }
     );
   } catch {
     console.log(`pix: nao salvou pagamentoId no pedido ${pedidoId} (webhook sincroniza)`);
@@ -1210,8 +1696,10 @@ async function handlePixCriar(request, env) {
         pagamento,
         env,
         agoraMs,
+        updateTime: versao,
       });
       pedido = sync.pedido;
+      versao = sync.updateTime;
     } catch {
       console.log(`pix: sincronizacao imediata falhou para ${pedidoId} (webhook sincroniza)`);
     }
@@ -1219,9 +1707,71 @@ async function handlePixCriar(request, env) {
   return jsonResponse(dadosRespostaPix(pedidoId, pedido, pagamento, agoraMs), 200);
 }
 
+// Assinatura do webhook do Mercado Pago (x-signature: ts=...,v1=<hmac>).
+// Só é exigida se MERCADO_PAGO_WEBHOOK_SECRET estiver cadastrado na
+// Cloudflare (mesmo valor mostrado no painel do MP ao configurar o
+// webhook). Sem o segredo, retorna true e a proteção continua sendo a
+// reconsulta à API do MP — nunca confiamos no corpo. Para ligar: copiar a
+// "assinatura secreta" do painel do MP para o segredo na Cloudflare; a
+// partir daí webhook sem assinatura válida recebe 401 e o MP reenvia.
+async function assinaturaWebhookValida(request, env, pagamentoId, url) {
+  const segredo =
+    env && typeof env.MERCADO_PAGO_WEBHOOK_SECRET === "string"
+      ? env.MERCADO_PAGO_WEBHOOK_SECRET.trim()
+      : "";
+  if (!segredo) return true;
+  const assinatura = request.headers.get("x-signature") || "";
+  const partes = {};
+  for (const trecho of assinatura.split(",")) {
+    const [chave, ...resto] = trecho.split("=");
+    if (chave && resto.length) partes[chave.trim()] = resto.join("=").trim();
+  }
+  const ts = partes.ts || "";
+  const v1 = (partes.v1 || "").toLowerCase();
+  if (!ts || !/^[0-9a-f]{64}$/.test(v1)) return false;
+  const requestId = request.headers.get("x-request-id") || "";
+  const idBruto = url.searchParams.get("data.id") || pagamentoId || "";
+  // Manifesto oficial do MP; id alfanumérico entra em minúsculas na
+  // assinatura deles — aceitamos as duas grafias para não recusar webhook
+  // legítimo por caixa de letra (o HMAC continua sendo a trava).
+  const manifestos = new Set();
+  for (const id of [idBruto, idBruto.toLowerCase()]) {
+    manifestos.add(
+      requestId
+        ? `id:${id};request-id:${requestId};ts:${ts};`
+        : `id:${id};ts:${ts};`
+    );
+  }
+  const chave = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(segredo),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+  for (const manifesto of manifestos) {
+    const mac = await crypto.subtle.sign(
+      "HMAC",
+      chave,
+      new TextEncoder().encode(manifesto)
+    );
+    const hex = [...new Uint8Array(mac)]
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("");
+    // Comparação em tempo constante.
+    let diferente = hex.length ^ v1.length;
+    for (let i = 0; i < Math.min(hex.length, v1.length); i++)
+      diferente |= hex.charCodeAt(i) ^ v1.charCodeAt(i);
+    if (diferente === 0) return true;
+  }
+  return false;
+}
+
 async function handlePixWebhook(request, env) {
   if (request.method !== "POST")
     return jsonResponse({ ok: false, erro: "metodo_nao_permitido" }, 405, { Allow: "POST" });
+  const limite = limitarPorIp(request, "pix_webhook", 180, 60 * 1000);
+  if (limite) return limite;
   if (!pixConfigurado(env))
     return jsonResponse({ ok: false, erro: "pix_nao_configurado" }, 503);
 
@@ -1242,9 +1792,13 @@ async function handlePixWebhook(request, env) {
     evento.acao.startsWith("order") ||
     evento.acao.startsWith("payment");
   if (!tipoPagamento)
-    return jsonResponse({ ok: true, ignorado: true, motivo: "tipo_nao_pagamento" }, 200);
+    return jsonResponse({ ok: true }, 200);
   if (!evento.pagamentoId)
     return jsonResponse({ ok: false, erro: "pagamento_id_invalido" }, 400);
+  if (!(await assinaturaWebhookValida(request, env, evento.pagamentoId, url))) {
+    console.log("pix webhook: assinatura invalida, recusado");
+    return jsonResponse({ ok: false, erro: "assinatura_invalida" }, 401);
+  }
 
   let pagamento;
   try {
@@ -1259,7 +1813,7 @@ async function handlePixWebhook(request, env) {
       : "";
   if (!PEDIDO_ID_RE.test(pedidoId)) {
     console.log("pix webhook: pagamento sem pedido conhecido, ignorado");
-    return jsonResponse({ ok: true, ignorado: true, motivo: "sem_pedido" }, 200);
+    return jsonResponse({ ok: true }, 200);
   }
 
   const agoraMs = Date.now();
@@ -1271,7 +1825,7 @@ async function handlePixWebhook(request, env) {
   }
   if (!registro) {
     console.log(`pix webhook: pedido ${pedidoId} nao encontrado, ignorado`);
-    return jsonResponse({ ok: true, ignorado: true, motivo: "pedido_nao_encontrado" }, 200);
+    return jsonResponse({ ok: true }, 200);
   }
 
   try {
@@ -1281,19 +1835,12 @@ async function handlePixWebhook(request, env) {
       pagamento,
       env,
       agoraMs,
+      updateTime: registro.updateTime,
     });
     if (sync.decisao.acao === "valor_divergente" || sync.decisao.acao === "metodo_invalido")
       console.log(`pix webhook: ${sync.decisao.acao} no pedido ${pedidoId}, revisao manual`);
-    return jsonResponse(
-      {
-        ok: true,
-        pedidoId,
-        acao: sync.decisao.acao,
-        status: sync.pedido.status || null,
-        pagamentoStatus: sync.pedido.pagamentoStatus || null,
-      },
-      200
-    );
+    // Resposta mínima: o MP só precisa do 200; estado do pedido não vaza.
+    return jsonResponse({ ok: true }, 200);
   } catch {
     // Gravar falhou: 502 para o MP reenviar (a sincronização é idempotente).
     return jsonResponse({ ok: false, erro: "firestore_indisponivel" }, 502);
@@ -1305,6 +1852,14 @@ async function handlePixStatus(request, env) {
     return jsonResponse({ ok: false, erro: "metodo_nao_permitido" }, 405, {
       Allow: "GET, POST",
     });
+  // Polling do cliente é a cada 5s (12/min): limite folgado p/ IP
+  // compartilhado, mas rajada de consulta/oráculo bate no teto.
+  const limite = limitarPorIp(request, "pix_status", 90, 60 * 1000);
+  if (limite) return limite;
+  if (request.method === "POST") {
+    const invalido = validarPostNavegador(request);
+    if (invalido) return invalido;
+  }
   const url = new URL(request.url);
   let pedidoId = (url.searchParams.get("pedidoId") || "").trim();
   if (!pedidoId && request.method === "POST") {
@@ -1324,6 +1879,7 @@ async function handlePixStatus(request, env) {
   }
   if (!registro) return jsonResponse({ ok: false, erro: "pedido_nao_encontrado" }, 404);
   let pedido = registro.dados;
+  let versao = registro.updateTime;
   let pagamento = null;
   let consultaMpFalhou = false;
 
@@ -1343,8 +1899,10 @@ async function handlePixStatus(request, env) {
         pagamento,
         env,
         agoraMs,
+        updateTime: versao,
       });
       pedido = sync.pedido;
+      versao = sync.updateTime;
     } catch {
       // Status continua respondendo com o que tem; o próximo polling tenta
       // de novo. Só não expira sem saber se pagou (abaixo).
@@ -1360,7 +1918,7 @@ async function handlePixStatus(request, env) {
     !consultaMpFalhou
   ) {
     try {
-      const resultado = await expirarPedidoSeVencido({ pedidoId, pedido, env, agoraMs });
+      const resultado = await expirarPedidoSeVencido({ pedidoId, pedido, env, agoraMs, updateTime: versao });
       pedido = resultado.pedido;
     } catch {
       console.log(`pix status: expiracao falhou para ${pedidoId}`);
@@ -1391,7 +1949,15 @@ async function handlePixStatus(request, env) {
 // ---------------------------------------------------------------------------
 
 const FOTO_CLIENTE_RE = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
-const CHAVE_CLIENTE_RE = /^[A-Za-z0-9_-]{8,64}$/;
+// Chave de idempotência: opcional (cliente atual já manda), mas se vier tem
+// que ter tamanho/formato de chave de verdade — curta demais vira chute.
+const CHAVE_CLIENTE_RE = /^[A-Za-z0-9_-]{16,64}$/;
+// Tetos de sanidade (centavos): lanche de bairro não passa disso; valor
+// acima é erro de cadastro ou abuso, e recusar protege os dois lados.
+const PRECO_ITEM_MAX_CENTAVOS = 50000; // R$ 500 por item
+const TOTAL_PEDIDO_MAX_CENTAVOS = 200000; // R$ 2.000 por pedido
+const TROCO_MAX_CENTAVOS = 100000; // troco para até R$ 1.000
+const QTD_TOTAL_MAX = 200; // unidades somadas no pedido
 
 // Recalcula os itens com os preços oficiais. produtos: mapa id -> dados do
 // documento em cardapio_produtos. Retorna {ok, itens, subtotal} ou
@@ -1402,6 +1968,7 @@ export function recalcularItensPedido(itensRaw, produtos) {
   const qtdPorProduto = {};
   const itens = [];
   let subtotal = 0;
+  let qtdTotal = 0;
   for (const bruto of itensRaw) {
     if (!bruto || typeof bruto !== "object") return { ok: false, erro: "itens_invalidos" };
     const id = typeof bruto.id === "string" ? bruto.id.trim() : "";
@@ -1419,8 +1986,12 @@ export function recalcularItensPedido(itensRaw, produtos) {
       if (!sabores.includes(sabor)) return { ok: false, erro: "sabor_invalido", produtoId: id };
     } else sabor = "";
     const preco = Math.round(Number(produto.price));
-    if (!Number.isFinite(preco) || preco < 0)
-      return { ok: false, erro: "item_inexistente", produtoId: id };
+    // Preço 0 ou absurdo é cadastro errado: não vende de graça nem cobra
+    // fortuna — a loja corrige o preço no Admin.
+    if (!Number.isFinite(preco) || preco <= 0 || preco > PRECO_ITEM_MAX_CENTAVOS)
+      return { ok: false, erro: "preco_invalido", produtoId: id };
+    qtdTotal += qtd;
+    if (qtdTotal > QTD_TOTAL_MAX) return { ok: false, erro: "itens_invalidos" };
     qtdPorProduto[id] = (qtdPorProduto[id] || 0) + qtd;
     const estoque =
       produto.stock === null || produto.stock === undefined || produto.stock === ""
@@ -1450,12 +2021,15 @@ export function recalcularValoresPedido(itensRaw, tipo, produtos, config) {
   const minimo = Math.max(0, Math.round(Number(config.minOrder) || 0));
   if (entrega && minimo > 0 && recalc.subtotal < minimo)
     return { ok: false, erro: "abaixo_minimo", minimo, subtotal: recalc.subtotal };
+  const total = recalc.subtotal + taxa;
+  if (total > TOTAL_PEDIDO_MAX_CENTAVOS)
+    return { ok: false, erro: "total_acima_limite", subtotal: recalc.subtotal };
   return {
     ok: true,
     itens: recalc.itens,
     subtotal: recalc.subtotal,
     taxa,
-    total: recalc.subtotal + taxa,
+    total,
   };
 }
 
@@ -1474,12 +2048,21 @@ export function montarPedidoServidor(body, produtos, config) {
     tipo === "entrega" && typeof body.endereco === "string"
       ? body.endereco.trim().slice(0, 300)
       : "";
-  const latitude = Number(body.latitude);
-  const longitude = Number(body.longitude);
+  // GPS só número de verdade (null/""/true não viram coordenada) e nunca
+  // 0,0 — esse é o "sem GPS" disfarçado, entrega no meio do oceano.
+  const coordenada = (v) =>
+    typeof v === "number" && Number.isFinite(v)
+      ? v
+      : typeof v === "string" && v.trim() && Number.isFinite(Number(v))
+        ? Number(v)
+        : NaN;
+  const latitude = coordenada(body.latitude);
+  const longitude = coordenada(body.longitude);
   const temGps =
     tipo === "entrega" &&
     Number.isFinite(latitude) && Math.abs(latitude) <= 90 &&
-    Number.isFinite(longitude) && Math.abs(longitude) <= 180;
+    Number.isFinite(longitude) && Math.abs(longitude) <= 180 &&
+    !(latitude === 0 && longitude === 0);
   if (tipo === "entrega" && !endereco && !temGps)
     return { ok: false, erro: "endereco_obrigatorio", status: 422 };
   const email = typeof body.emailCliente === "string" ? body.emailCliente.trim() : "";
@@ -1508,7 +2091,11 @@ export function montarPedidoServidor(body, produtos, config) {
   let trocoPara = null;
   if (pagamento === "dinheiro" && body.trocoPara !== null && body.trocoPara !== undefined) {
     trocoPara = Math.round(Number(body.trocoPara));
-    if (!Number.isFinite(trocoPara) || trocoPara < valores.total)
+    if (
+      !Number.isFinite(trocoPara) ||
+      trocoPara < valores.total ||
+      trocoPara > TROCO_MAX_CENTAVOS
+    )
       return { ok: false, erro: "troco_invalido", status: 422 };
   }
   const pedido = {
@@ -1528,12 +2115,21 @@ export function montarPedidoServidor(body, produtos, config) {
   };
   if (pagamento === "pix") pedido.emailCliente = email;
   const foto = typeof body.fotoCliente === "string" ? body.fotoCliente : "";
-  if (foto && foto.length <= 60000 && FOTO_CLIENTE_RE.test(foto)) pedido.fotoCliente = foto;
+  // Formato declarado não basta: confere a assinatura real do arquivo no
+  // começo do base64 (JPEG /9j/, PNG iVBOR..., WebP RIFF....WEBP). Foto
+  // que não confere é descartada, o pedido segue sem ela.
+  const fotoConfere =
+    /^data:image\/jpeg;base64,\/9j\//.test(foto) ||
+    /^data:image\/png;base64,iVBORw0KGgo/.test(foto) ||
+    /^data:image\/webp;base64,UklGR.{4}V0VCUA/.test(foto);
+  if (foto && foto.length <= 60000 && FOTO_CLIENTE_RE.test(foto) && fotoConfere)
+    pedido.fotoCliente = foto;
   if (temGps) {
     pedido.latitude = latitude;
     pedido.longitude = longitude;
     const precisao = Number(body.precisaoGps);
-    if (Number.isFinite(precisao) && precisao >= 0) pedido.precisaoGps = precisao;
+    if (Number.isFinite(precisao) && precisao >= 0 && precisao <= 10000)
+      pedido.precisaoGps = precisao;
   }
   const chave = typeof body.chaveCliente === "string" ? body.chaveCliente.trim() : "";
   if (CHAVE_CLIENTE_RE.test(chave)) pedido.chaveCliente = chave;
@@ -1547,7 +2143,7 @@ async function lerCardapioFirestore(env) {
   let resp;
   try {
     const token = await obterTokenFirestore(env);
-    resp = await fetch(`${FIRESTORE_DOCUMENTS_URL}/cardapio_produtos?pageSize=300`, {
+    resp = await fetchComTimeout(`${FIRESTORE_DOCUMENTS_URL}/cardapio_produtos?pageSize=300`, {
       headers: { Authorization: `Bearer ${token}` },
     });
   } catch {
@@ -1572,7 +2168,7 @@ async function buscarPedidoPorChave(chave, env) {
   const token = await obterTokenFirestore(env);
   let resp;
   try {
-    resp = await fetch(`${FIRESTORE_DOCUMENTS_URL}:runQuery`, {
+    resp = await fetchComTimeout(`${FIRESTORE_DOCUMENTS_URL}:runQuery`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json; charset=utf-8",
@@ -1605,7 +2201,21 @@ async function buscarPedidoPorChave(chave, env) {
   return null;
 }
 
-async function criarPedidoFirestore(pedido, env, agoraMs = Date.now()) {
+// ID determinístico a partir da chave de idempotência: dois retries
+// simultâneos tentam criar o MESMO documento e só um vence (o outro lê o
+// que já existe) — sem duplicar pedido em corrida de rede/toque duplo.
+async function idPedidoDaChave(chave) {
+  const hash = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode("casa-do-lanche-pedido:" + chave)
+  );
+  const hex = [...new Uint8Array(hash)]
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+  return "ped" + hex.slice(0, 32);
+}
+
+async function criarPedidoFirestore(pedido, env, agoraMs = Date.now(), chave = "") {
   const numero = "CL-" + String(100000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 900000));
   const documento = {
     ...pedido,
@@ -1615,30 +2225,57 @@ async function criarPedidoFirestore(pedido, env, agoraMs = Date.now()) {
     atualizadoEm: new Date(agoraMs),
     historico: [{ status: pedido.status, em: agoraMs }],
   };
+  const documentId = chave
+    ? await idPedidoDaChave(chave)
+    : [...crypto.getRandomValues(new Uint8Array(20))]
+        .map((b) => "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"[b % 62])
+        .join("");
   const token = await obterTokenFirestore(env, agoraMs);
   let resp;
   try {
-    resp = await fetch(`${FIRESTORE_DOCUMENTS_URL}/pedidos`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json; charset=utf-8",
-        Authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify({ fields: codificarCamposFirestore(documento) }),
-    });
+    resp = await fetchComTimeout(
+      `${FIRESTORE_DOCUMENTS_URL}/pedidos?documentId=${encodeURIComponent(documentId)}`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json; charset=utf-8",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ fields: codificarCamposFirestore(documento) }),
+      }
+    );
   } catch {
+    throw erroComCodigo("firestore_indisponivel", 502);
+  }
+  if (resp.status === 409) {
+    // Retry simultâneo perdeu a corrida: devolve o pedido que já existe.
+    const existente = await lerPedidoFirestore(documentId, env, { exigirAuth: true });
+    if (existente)
+      return {
+        id: existente.id,
+        numero: numeroValido(existente.dados.numero),
+        documento: existente.dados,
+        jaExistia: true,
+      };
     throw erroComCodigo("firestore_indisponivel", 502);
   }
   if (!resp.ok) throw erroComCodigo("firestore_indisponivel", 502);
   const doc = await resp.json().catch(() => null);
   const parsed = parseDocumentoFirestore(doc);
   if (!parsed || !parsed.id) throw erroComCodigo("firestore_indisponivel", 502);
-  return { id: parsed.id, numero, documento };
+  return { id: parsed.id, numero, documento, jaExistia: false };
 }
 
 async function handlePedidoCriar(request, env) {
   if (request.method !== "POST")
     return jsonResponse({ ok: false, erro: "metodo_nao_permitido" }, 405, { Allow: "POST" });
+  const invalido = validarPostNavegador(request);
+  if (invalido) return invalido;
+  // Anti-spam por IP (NÃO é o limite por aparelho 3/5 que o dono adiou):
+  // 20 pedidos em 10 min por IP segura script sem travar família/Wi-Fi da
+  // loja nem IP compartilhado de operadora num horário de pico.
+  const limite = limitarPorIp(request, "pedido_criar", 20, 10 * 60 * 1000);
+  if (limite) return limite;
   // Foto de perfil (~40KB base64) entra no corpo: teto maior que o /notify.
   const { body, respostaErro } = await lerCorpoJson(request, 128 * 1024);
   if (respostaErro) return respostaErro;
@@ -1649,6 +2286,14 @@ async function handlePedidoCriar(request, env) {
     // pedido em vez de duplicar.
     const chave =
       body && typeof body.chaveCliente === "string" ? body.chaveCliente.trim() : "";
+    if (
+      body &&
+      body.chaveCliente !== undefined &&
+      body.chaveCliente !== null &&
+      body.chaveCliente !== "" &&
+      !CHAVE_CLIENTE_RE.test(chave)
+    )
+      return jsonResponse({ ok: false, erro: "chave_invalida" }, 400);
     if (CHAVE_CLIENTE_RE.test(chave)) {
       const existente = await buscarPedidoPorChave(chave, env);
       if (existente)
@@ -1670,6 +2315,31 @@ async function handlePedidoCriar(request, env) {
     const cardapio = await lerCardapioFirestore(env);
     if (!cardapio)
       return jsonResponse({ ok: false, erro: "firestore_indisponivel" }, 502);
+    // Loja aberta conferida NO SERVIDOR (dia/horário/pausa da config do
+    // Admin, fuso America/Sao_Paulo) — a trava da tela sozinha não segura
+    // script nem relógio do aparelho errado. 409 faz a página tratar como
+    // recusa definitiva (sem cair na criação direta de reserva). Para
+    // testar fora de hora: abrir a loja no Admin (horário/pausa) ou ligar
+    // o modo teste/manual na config (testMode/manualOpen). Retry de pedido
+    // já criado (chave acima) continua devolvendo o mesmo pedido mesmo se
+    // a loja fechou no meio.
+    const estadoLoja = lojaAberta(cardapio.config);
+    if (!estadoLoja.aberta)
+      return jsonResponse(
+        {
+          ok: false,
+          erro: estadoLoja.motivo === "pausada" ? "loja_pausada" : "loja_fechada",
+          mensagem:
+            estadoLoja.motivo === "pausada"
+              ? "A loja está pausada agora e não está recebendo pedidos."
+              : "A loja está fechada agora. Volte no horário de funcionamento.",
+        },
+        409
+      );
+    // Estoque: conferido no recálculo, mas NÃO baixado aqui — decisão
+    // consciente: baixar na criação sem reposição automática (Pix que
+    // expira/recusa e pedido recusado no Admin não devolvem) esgotaria o
+    // cardápio sozinho. Baixa segura pede reposição nos três caminhos.
     const montado = montarPedidoServidor(body, cardapio.produtos, cardapio.config);
     if (!montado.ok)
       return jsonResponse(
@@ -1682,7 +2352,22 @@ async function handlePedidoCriar(request, env) {
         },
         montado.status || 422
       );
-    const criado = await criarPedidoFirestore(montado.pedido, env);
+    const criado = await criarPedidoFirestore(montado.pedido, env, Date.now(), chave);
+    if (criado.jaExistia)
+      return jsonResponse(
+        {
+          ok: true,
+          id: criado.id,
+          numero: criado.numero,
+          subtotal: criado.documento.subtotal,
+          taxa: criado.documento.taxa,
+          total: criado.documento.total,
+          itens: criado.documento.itens,
+          status: criado.documento.status,
+          repetido: true,
+        },
+        200
+      );
     return jsonResponse(
       {
         ok: true,
@@ -1715,46 +2400,17 @@ export async function corrigirValoresPedidosRecentes(env, agoraMs = Date.now()) 
   if (!cardapio) return { verificados: 0, corrigidos: 0, suspeitos: 0 };
   let pedidos;
   try {
-    const token = await obterTokenFirestore(env, agoraMs);
-    const resp = await fetch(`${FIRESTORE_DOCUMENTS_URL}:runQuery`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json; charset=utf-8",
-        Authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify({
-        structuredQuery: {
-          from: [{ collectionId: "pedidos" }],
-          where: {
-            fieldFilter: {
-              field: { fieldPath: "status" },
-              op: "IN",
-              value: {
-                arrayValue: {
-                  values: [
-                    { stringValue: "aguardando" },
-                    { stringValue: "aguardando_pagamento" },
-                  ],
-                },
-              },
-            },
-          },
-          limit: 50,
-        },
-      }),
-    });
-    if (!resp.ok) return { verificados: 0, corrigidos: 0, suspeitos: 0 };
-    const linhas = await resp.json().catch(() => []);
-    pedidos = (Array.isArray(linhas) ? linhas : [])
-      .map((linha) => parseDocumentoFirestore(linha && linha.document))
-      .filter((doc) => doc && doc.id)
-      .map((doc) => ({ id: doc.id, dados: doc.dados }));
+    pedidos = await consultarPedidosPorStatus(
+      env,
+      ["aguardando", "aguardando_pagamento"],
+      { maxPaginas: 10 }
+    );
   } catch {
     return { verificados: 0, corrigidos: 0, suspeitos: 0 };
   }
   let corrigidos = 0;
   let suspeitos = 0;
-  for (const { id, dados } of pedidos) {
+  for (const { id, dados, updateTime } of pedidos) {
     try {
       if (dados.valorValidado === true || dados.valorSuspeito === true) continue;
       const valores = recalcularValoresPedido(
@@ -1784,7 +2440,8 @@ export async function corrigirValoresPedidosRecentes(env, agoraMs = Date.now()) 
             historico,
           },
           env,
-          agoraMs
+          agoraMs,
+          { updateTime }
         );
         if (divergente) corrigidos++;
       } else {
@@ -1792,11 +2449,13 @@ export async function corrigirValoresPedidosRecentes(env, agoraMs = Date.now()) 
           id,
           { valorValidado: false, valorSuspeito: true },
           env,
-          agoraMs
+          agoraMs,
+          { updateTime }
         );
         suspeitos++;
       }
     } catch (erro) {
+      // conflito_versao: alguém mexeu no pedido no meio; próximo ciclo revê.
       console.log(`valores cron: erro no pedido ${id}:`, erro && erro.codigo);
     }
   }
@@ -1829,6 +2488,7 @@ const CONFIG_PADRAO = {
   closeTime: "22:00",
   paused: false,
   pausedDates: [],
+  testMode: false,
 };
 
 const DAY_NAMES = ["domingo", "segunda", "terça", "quarta", "quinta", "sexta", "sábado"];
@@ -1909,18 +2569,62 @@ export function parseConfigLoja(fields) {
     storeName: str(f.storeName) || CONFIG_PADRAO.storeName,
     deliveryFee:
       deliveryFee !== null && Number.isFinite(deliveryFee) && deliveryFee >= 0
-        ? Math.round(deliveryFee)
+        ? Math.min(Math.round(deliveryFee), 10000)
         : CONFIG_PADRAO.deliveryFee,
     minOrder:
       minOrder !== null && Number.isFinite(minOrder) && minOrder >= 0
-        ? Math.round(minOrder)
+        ? Math.min(Math.round(minOrder), 100000)
         : CONFIG_PADRAO.minOrder,
     openDays: openDays && openDays.length ? [...new Set(openDays)] : [...CONFIG_PADRAO.openDays],
     openTime: horaParaMins(str(f.openTime)) !== null ? str(f.openTime) : CONFIG_PADRAO.openTime,
     closeTime: horaParaMins(str(f.closeTime)) !== null ? str(f.closeTime) : CONFIG_PADRAO.closeTime,
     paused: !!(f.paused && f.paused.booleanValue === true),
     pausedDates,
+    // Abertura manual/modo teste da LOJA (só quem edita a config no Admin
+    // liga): com ele, /pedido/criar aceita fora do horário para teste.
+    // Flag "teste" vinda do aparelho do cliente NÃO é aceita — seria um
+    // passe livre para qualquer um pedir com a loja fechada.
+    testMode: [f.testMode, f.modoTeste, f.manualOpen, f.aberturaManual, f.forceOpen].some(
+      (v) => v && v.booleanValue === true
+    ),
   };
+}
+
+// A loja está aberta agora? (config do Admin + relógio America/Sao_Paulo)
+// Retorna {aberta, motivo: "aberta"|"teste"|"pausada"|"fechada"}.
+// Horário que vira a meia-noite (ex.: 18:00–00:30) é respeitado: depois da
+// meia-noite vale o dia anterior. Tolerância de 2 min após o fechamento
+// para o pedido enviado no último instante não cair na virada do relógio.
+export function lojaAberta(config, agoraMs = Date.now()) {
+  if (config && config.testMode) return { aberta: true, motivo: "teste" };
+  const cfg = config || CONFIG_PADRAO;
+  if (cfg.paused) return { aberta: false, motivo: "pausada" };
+  const agora = partesSaoPaulo(new Date(agoraMs));
+  const openMins = horaParaMins(cfg.openTime);
+  const closeMins = horaParaMins(cfg.closeTime);
+  if (openMins === null || closeMins === null || openMins === closeMins)
+    return { aberta: false, motivo: "fechada" };
+  const TOLERANCIA = 2;
+  const diaAberto = (day, dataISO) =>
+    cfg.openDays.includes(day) && !cfg.pausedDates.includes(dataISO);
+  if (closeMins > openMins) {
+    if (!diaAberto(agora.day, agora.dataISO))
+      return {
+        aberta: false,
+        motivo: cfg.pausedDates.includes(agora.dataISO) ? "pausada" : "fechada",
+      };
+    const aberta = agora.mins >= openMins && agora.mins < closeMins + TOLERANCIA;
+    return { aberta, motivo: aberta ? "aberta" : "fechada" };
+  }
+  // Vira a meia-noite: à noite vale hoje; de madrugada, ontem.
+  if (agora.mins >= openMins) {
+    const aberta = diaAberto(agora.day, agora.dataISO);
+    return { aberta, motivo: aberta ? "aberta" : "fechada" };
+  }
+  const ontem = partesSaoPaulo(new Date(agoraMs - 24 * 60 * 60 * 1000));
+  const aberta =
+    agora.mins < closeMins + TOLERANCIA && diaAberto(ontem.day, ontem.dataISO);
+  return { aberta, motivo: aberta ? "aberta" : "fechada" };
 }
 
 // Próxima abertura a partir de amanhã (para a mensagem de fechamento).
@@ -1980,18 +2684,22 @@ export function montarAvisoHorario(tipo, config, agora) {
   };
 }
 
-export function montarPayloadHorario(tipo, config, agora) {
+export function montarPayloadsHorario(tipo, config, agora) {
   const aviso = montarAvisoHorario(tipo, config, agora);
-  return {
+  const base = {
     app_id: ONESIGNAL_APP_ID,
-    existing_android_channel_id: ANDROID_CHANNEL_ID,
     priority: 10,
-    filters: [{ field: "tag", key: "papel", relation: "=", value: "cliente" }],
     headings: { en: aviso.titulo, pt: aviso.titulo },
     contents: { en: aviso.mensagem, pt: aviso.mensagem },
     data: { evento: "horario_loja", tipo,
       destinoUrl: SITE_URL + "/?destino=inicio" },
   };
+  return comFanOutToque(base,
+    [{ field: "tag", key: "papel", relation: "=", value: "cliente" }]);
+}
+
+export function montarPayloadHorario(tipo, config, agora) {
+  return montarPayloadsHorario(tipo, config, agora)[0];
 }
 
 // Envia um payload ao OneSignal com o segredo do ambiente.
@@ -2002,7 +2710,7 @@ async function enviarPush(payload, env) {
   const tentar = async (corpo) => {
     let upstream;
     try {
-      upstream = await fetch(ONESIGNAL_URL, {
+      upstream = await fetchComTimeout(ONESIGNAL_URL, {
         method: "POST",
         headers: {
           "Content-Type": "application/json; charset=utf-8",
@@ -2045,6 +2753,16 @@ async function enviarPush(payload, env) {
 }
 
 
+// Envia a lista (fan-out toque/antigo, chat p/ 2 papeis): ok se algum
+// envio foi aceito (a outra metade pode ter 0 aparelhos, ex.: todos ja
+// atualizaram ou nenhum atualizou ainda).
+async function enviarPayloads(payloads, env) {
+  const envios = [];
+  for (const payload of payloads) envios.push(await enviarPush(payload, env));
+  const ok = envios.find((e) => e.ok);
+  return ok || envios[0] || { ok: false, erro: "push_indisponivel" };
+}
+
 // ---------------------------------------------------------------------------
 // Chat temporário por pedido: mensagens vivem em
 // pedidos/{id}/mensagens. A interface só mostra o chat durante o pedido e
@@ -2085,43 +2803,9 @@ export function decidirLimpezaChat(pedido, agoraMs = Date.now()) {
 }
 
 async function consultarPedidosFinalizados(env) {
-  const token = await obterTokenFirestore(env);
-  let resp;
-  try {
-    resp = await fetch(`${FIRESTORE_DOCUMENTS_URL}:runQuery`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json; charset=utf-8",
-        Authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify({
-        structuredQuery: {
-          from: [{ collectionId: "pedidos" }],
-          where: {
-            fieldFilter: {
-              field: { fieldPath: "status" },
-              op: "IN",
-              value: {
-                arrayValue: {
-                  values: [...STATUS_FINAIS].map((s) => ({ stringValue: s })),
-                },
-              },
-            },
-          },
-          limit: 50,
-        },
-      }),
-    });
-  } catch {
-    throw erroComCodigo("firestore_indisponivel", 502);
-  }
-  if (!resp.ok) throw erroComCodigo("firestore_indisponivel", 502);
-  const linhas = await resp.json().catch(() => []);
-  if (!Array.isArray(linhas)) return [];
-  return linhas
-    .map((linha) => parseDocumentoFirestore(linha && linha.document))
-    .filter((doc) => doc && doc.id)
-    .map((doc) => ({ id: doc.id, dados: doc.dados }));
+  // Paginado e do mais antigo para o mais novo: finalizado antigo não fica
+  // preso atrás de 50 recentes (chat além dos 7 dias prometidos).
+  return consultarPedidosPorStatus(env, [...STATUS_FINAIS], { maxPaginas: 20 });
 }
 
 // Apaga as mensagens de um pedido (até 200 por ciclo; o resto vai no
@@ -2131,7 +2815,7 @@ async function apagarMensagensDoPedido(pedidoId, env) {
   const base = `${urlPedidoFirestore(pedidoId)}/mensagens`;
   let resp;
   try {
-    resp = await fetch(`${base}?pageSize=200`, {
+    resp = await fetchComTimeout(`${base}?pageSize=200`, {
       headers: { Authorization: `Bearer ${token}` },
     });
   } catch {
@@ -2147,7 +2831,7 @@ async function apagarMensagensDoPedido(pedidoId, env) {
     const msgId = nome ? nome.split("/").pop() : "";
     if (!msgId) continue;
     try {
-      const del = await fetch(`${base}/${encodeURIComponent(msgId)}`, {
+      const del = await fetchComTimeout(`${base}/${encodeURIComponent(msgId)}`, {
         method: "DELETE",
         headers: { Authorization: `Bearer ${token}` },
       });
@@ -2193,7 +2877,7 @@ export async function limparChatsAntigos(env, agoraMs = Date.now()) {
 async function lerConfigLoja() {
   let resp;
   try {
-    resp = await fetch(FIRESTORE_CONFIG_URL);
+    resp = await fetchComTimeout(FIRESTORE_CONFIG_URL);
   } catch {
     return null;
   }
@@ -2204,6 +2888,62 @@ async function lerConfigLoja() {
     return parseConfigLoja(doc.fields);
   } catch {
     return null;
+  }
+}
+
+// Marcador anti-duplicação do push de horário: documento
+// sistema/push_horario_<data>_<tipo> criado uma única vez (criar de novo
+// dá 409). Cron duplicado/atrasado na mesma janela não repete o aviso.
+// Sem conta de serviço (ou erro ao gravar), cai para memória do isolate +
+// janela de 5 min, que já era a proteção anterior. Marcadores são 1-3
+// documentos pequenos por dia na coleção "sistema" (fora do cardápio).
+const pushHorarioEnviado = new Set();
+async function reivindicarPushHorario(tipo, agora, env, agoraMs) {
+  const chave = `push_horario_${agora.dataISO}_${tipo}`;
+  if (pushHorarioEnviado.has(chave)) return false;
+  pushHorarioEnviado.add(chave);
+  if (pushHorarioEnviado.size > 100) pushHorarioEnviado.clear();
+  if (!parseContaServico(env)) return true;
+  try {
+    const token = await obterTokenFirestore(env, agoraMs);
+    const resp = await fetchComTimeout(
+      `${FIRESTORE_DOCUMENTS_URL}/sistema?documentId=${encodeURIComponent(chave)}`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json; charset=utf-8",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          fields: codificarCamposFirestore({
+            tipo,
+            data: agora.dataISO,
+            criadoEmMs: agoraMs,
+          }),
+        }),
+      }
+    );
+    if (resp.status === 409) return false; // outro ciclo já enviou hoje
+    return true; // gravou, ou erro qualquer: memória/janela seguram
+  } catch {
+    return true;
+  }
+}
+
+// Envio falhou depois de reivindicar: apaga o marcador para o próximo
+// ciclo dentro da janela poder tentar de novo.
+async function liberarPushHorario(tipo, agora, env, agoraMs) {
+  const chave = `push_horario_${agora.dataISO}_${tipo}`;
+  pushHorarioEnviado.delete(chave);
+  if (!parseContaServico(env)) return;
+  try {
+    const token = await obterTokenFirestore(env, agoraMs);
+    await fetchComTimeout(
+      `${FIRESTORE_DOCUMENTS_URL}/sistema/${encodeURIComponent(chave)}`,
+      { method: "DELETE", headers: { Authorization: `Bearer ${token}` } }
+    );
+  } catch {
+    // Marcador órfão só custa o aviso de hoje; duplicar custaria mais.
   }
 }
 
@@ -2219,7 +2959,12 @@ async function handleScheduled(event, env) {
     } else {
       const tipos = decidirAvisosHorario(config, agora);
       for (const tipo of tipos) {
-        const r = await enviarPush(montarPayloadHorario(tipo, config, agora), env);
+        if (!(await reivindicarPushHorario(tipo, agora, env, agoraMs))) {
+          console.log(`push horario ${tipo}: ja enviado hoje, pulando`);
+          continue;
+        }
+        const r = await enviarPayloads(montarPayloadsHorario(tipo, config, agora), env);
+        if (!r.ok) await liberarPushHorario(tipo, agora, env, agoraMs);
         console.log(`push horario ${tipo}:`, JSON.stringify(r));
       }
     }
@@ -2256,74 +3001,97 @@ async function handleScheduled(event, env) {
   }
 }
 
-const ultimoPushChat = new Map();
+// Dedupe de avisos neste isolate: mesmo evento+pedido(+status/autor) não
+// repete em 10 min (chat: 10s, conversa rápida). Só marca em sucesso ou
+// durante o envio; falha libera para tentar de novo.
+const avisosRecentes = new Map();
 
 async function handleNotify(request, env) {
   if (request.method !== "POST")
     return jsonResponse({ ok: false, erro: "metodo_nao_permitido" }, 405, { Allow: "POST" });
+  const invalido = validarPostNavegador(request);
+  if (invalido) return invalido;
+  const limite = limitarPorIp(request, "notify", 60, 60 * 1000);
+  if (limite) return limite;
 
-  const declared = Number(request.headers.get("content-length") || 0);
-  if (declared > MAX_BODY_BYTES)
-    return jsonResponse({ ok: false, erro: "corpo_muito_grande" }, 413);
-
-  let raw;
-  try {
-    raw = await request.text();
-  } catch {
-    return jsonResponse({ ok: false, erro: "corpo_invalido" }, 400);
-  }
-  if (raw.length > MAX_BODY_BYTES)
-    return jsonResponse({ ok: false, erro: "corpo_muito_grande" }, 413);
-
-  let body;
-  try {
-    body = JSON.parse(raw);
-  } catch {
-    return jsonResponse({ ok: false, erro: "json_invalido" }, 400);
-  }
-
+  const { body, respostaErro } = await lerCorpoJson(request, MAX_BODY_BYTES);
+  if (respostaErro) return respostaErro;
   const validacao = validarEvento(body);
   if (!validacao.ok) return jsonResponse({ ok: false, erro: validacao.erro }, 400);
+  const dados = validacao.dados;
 
-  // Chat: no máximo 1 aviso a cada 10s por pedido+autor neste isolate
-  // (conversa rápida não vira enxurrada de push; o /notify não tem auth,
-  // então isso também freia abuso simples).
-  if (validacao.dados.evento === "chat_mensagem") {
-    const chave = validacao.dados.pedidoId + "|" + validacao.dados.autor;
-    const agora = Date.now();
-    if (agora - (ultimoPushChat.get(chave) || 0) < 10000)
-      return jsonResponse({ ok: true, evento: "chat_mensagem", limitado: true }, 200);
-    ultimoPushChat.set(chave, agora);
-    if (ultimoPushChat.size > 500) ultimoPushChat.clear();
+  // O aviso só sai se o pedido EXISTE e o status no banco combina com o
+  // evento — URL do /notify na mão de estranho não vira push urgente falso
+  // para a equipe. (Quem escreveu no chat não dá para provar sem login;
+  // ali valem existência do pedido + limite por IP + dedupe de 10s.)
+  let registro;
+  try {
+    registro = await lerPedidoFirestore(dados.pedidoId, env);
+  } catch {
+    return jsonResponse({ ok: false, erro: "firestore_indisponivel" }, 502);
   }
+  if (!registro)
+    return jsonResponse({ ok: false, erro: "pedido_nao_encontrado" }, 404);
+  const pedido = registro.dados;
+  const criadoEmMs = criadoEmMsDoPedido(pedido);
+  const statusConfere =
+    dados.evento === "pedido_novo"
+      ? pedido.status === "aguardando" &&
+        criadoEmMs !== null &&
+        Date.now() - criadoEmMs < 2 * 60 * 60 * 1000
+      : dados.evento === "pedido_pronto"
+        ? pedido.status === "pronto"
+        : dados.evento === "status_cliente"
+          ? pedido.status === dados.status
+          : pedido.status !== "aguardando_pagamento"; // chat_mensagem
+  if (!statusConfere)
+    return jsonResponse({ ok: false, erro: "status_nao_confere" }, 409);
 
-  // Sem o segredo cadastrado no Cloudflare: push desligado, site intacto.
+  // Número/tipo oficiais do banco, não os que vieram no corpo.
+  const dadosEfetivos = {
+    ...dados,
+    numero: numeroValido(pedido.numero) || dados.numero,
+    tipo: TIPOS.has(pedido.tipo) ? pedido.tipo : dados.tipo,
+  };
+
+  const chaveDedupe =
+    dados.evento + "|" + dados.pedidoId + "|" + (dados.status || dados.autor || "");
+  const ttlDedupe = dados.evento === "chat_mensagem" ? 10000 : 10 * 60 * 1000;
+  const agora = Date.now();
+  if (agora - (avisosRecentes.get(chaveDedupe) || 0) < ttlDedupe)
+    return jsonResponse({ ok: true, evento: dados.evento, duplicado: true }, 200);
+  avisosRecentes.set(chaveDedupe, agora);
+  if (avisosRecentes.size > 1000) avisosRecentes.clear();
+
   const envios = [];
-  for (const payload of montarPayloads(validacao.dados))
+  for (const payload of montarPayloads(dadosEfetivos))
     envios.push(await enviarPush(payload, env));
-  const ok = envios.filter((e) => e.ok);
-  if (!ok.length) {
-    const primeiro = envios[0] || { erro: "onesignal_indisponivel" };
-    const status = primeiro.erro === "push_nao_configurado" ? 503 : 502;
+  if (!envios.some((e) => e.ok)) {
+    avisosRecentes.delete(chaveDedupe);
+    const primeiro = envios[0] || {};
+    // Sem contagem de aparelhos nem detalhe do OneSignal na resposta
+    // (oráculo); o detalhe fica só no log do Worker.
+    console.log("notify: push falhou:", JSON.stringify(primeiro));
     return jsonResponse(
-      { ok: false, erro: primeiro.erro, ...(primeiro.status ? { status: primeiro.status } : {}),
-        ...(primeiro.detalhe ? { detalhe: primeiro.detalhe } : {}) },
-      status
+      {
+        ok: false,
+        erro:
+          primeiro.erro === "push_nao_configurado"
+            ? "push_nao_configurado"
+            : "push_indisponivel",
+      },
+      primeiro.erro === "push_nao_configurado" ? 503 : 502
     );
   }
-  return jsonResponse(
-    {
-      ok: true,
-      evento: validacao.dados.evento,
-      recipients: ok.reduce((soma, e) => soma + (Number(e.recipients) || 0), 0),
-    },
-    200
-  );
+  return jsonResponse({ ok: true, evento: dados.evento }, 200);
 }
 
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    // Código-fonte/config/README do repositório nunca são servidos.
+    if (caminhoBloqueado(url.pathname))
+      return jsonResponse({ ok: false, erro: "rota_nao_encontrada" }, 404);
     if (url.pathname === "/notify") return handleNotify(request, env);
     if (url.pathname === "/pix/criar") return handlePixCriar(request, env);
     if (url.pathname === "/pix/webhook") return handlePixWebhook(request, env);
@@ -2334,10 +3102,12 @@ export default {
       return jsonResponse({ ok: false, erro: "rota_nao_encontrada" }, 404);
     if (url.pathname.startsWith("/pix/"))
       return jsonResponse({ ok: false, erro: "rota_nao_encontrada" }, 404);
-    // Todo o resto (páginas, manifest, sw.js, APKs) continua como asset
-    // estático, servido exatamente como antes.
-    if (env && env.ASSETS) return env.ASSETS.fetch(request);
-    return new Response("Not found", { status: 404 });
+    // Todo o resto (páginas, manifest, sw.js, versoes.json, ícone) é asset
+    // estático — o wrangler.toml manda essas rotas passarem aqui primeiro
+    // só para ganharem os headers de segurança. APKs seguem servidos
+    // direto pelos assets (download sem passar pelo Worker).
+    if (env && env.ASSETS) return comHeadersSeguranca(await env.ASSETS.fetch(request));
+    return comHeadersSeguranca(new Response("Not found", { status: 404 }));
   },
   // Cron Trigger (wrangler.toml): push automático de abertura/quase
   // fechando/fechamento para os clientes, conforme a config da loja, e

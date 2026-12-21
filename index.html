@@ -995,7 +995,7 @@
 
             <div class="field" id="fTroco">
               <label for="custTroco">Troco para quanto? <span style="color:var(--muted);font-weight:600">(opcional)</span></label>
-              <input type="number" id="custTroco" name="troco" inputmode="decimal" min="0" step="1" placeholder="Ex.: 50" />
+              <input type="number" id="custTroco" name="troco" inputmode="decimal" min="0" max="1000" step="1" placeholder="Ex.: 50" />
               <span class="err">O troco precisa ser maior que o total do pedido.</span>
             </div>
 
@@ -1053,7 +1053,7 @@
         <label class="photo-btn" for="profPhotoInput">📷 Escolher foto</label>
         <button type="button" class="photo-remove hidden" id="profPhotoRemove">Remover foto</button>
       </div>
-      <input type="file" id="profPhotoInput" accept="image/*" class="hidden" />
+      <input type="file" id="profPhotoInput" accept="image/jpeg,image/png,image/webp,image/gif,image/avif,image/heic,image/heif" class="hidden" />
       <div class="photo-hint">Ajuda a loja e o entregador a te identificar. A foto é
         comprimida no aparelho e vai junto do pedido.</div>
     </div>
@@ -1167,20 +1167,47 @@
   try {
     var cachedMenu = JSON.parse(window.localStorage.getItem(MENU_CACHE_KEY) || "null");
     if(cachedMenu && Array.isArray(cachedMenu.products) && cachedMenu.products.length){
-      PRODUCTS = cachedMenu.products.map(function(p){
+      PRODUCTS = cachedMenu.products.filter(function(p){ return p && p.id; })
+      .map(function(p){
         var emb = embeddedById[p.id] || {};
-        return { id:p.id, cat:p.cat||emb.cat||"lanches", name:p.name||emb.name||p.id,
-          desc:p.desc!=null?p.desc:(emb.desc||""), price:typeof p.price==="number"?p.price:(emb.price||0),
-          img:p.img||emb.img||"", alt:p.alt||emb.alt||p.name||"",
-          stock:(p.stock===null||p.stock===undefined)?null:Number(p.stock),
+        var preco = Number(p.price), estoque = Number(p.stock);
+        var imgOk = typeof p.img === "string" &&
+          (/^data:image\/(jpeg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(p.img) ||
+           /^https?:\/\/[^\s"'<>]+$/i.test(p.img));
+        return { id:String(p.id),
+          cat:["lanches","porcoes","bebidas"].indexOf(p.cat)>=0?p.cat:(emb.cat||"lanches"),
+          name:String(p.name||emb.name||p.id).slice(0,120),
+          desc:String(p.desc!=null?p.desc:(emb.desc||"")).slice(0,300),
+          price:(isFinite(preco)&&preco>=0&&preco<=1000000)?Math.round(preco):(emb.price||0),
+          img:imgOk?p.img:(emb.img||""), alt:String(p.alt||emb.alt||p.name||"").slice(0,120),
+          stock:(p.stock===null||p.stock===undefined||p.stock===""||!isFinite(estoque))
+            ?null:Math.max(0,Math.min(99999,Math.round(estoque))),
           active:p.active!==false, bestSeller:p.bestSeller===true,
-          flavors:Array.isArray(p.flavors)?p.flavors:[] };
+          flavors:Array.isArray(p.flavors)
+            ?p.flavors.filter(function(f){return typeof f==="string"&&f;}).slice(0,30):[] };
       });
       indexProducts();
     }
     if(cachedMenu && cachedMenu.config && typeof cachedMenu.config === "object"){
-      ["storeName","deliveryFee","minOrder","openDays","openTime","closeTime","paused","pausedDates"]
-        .forEach(function(k){ if(cachedMenu.config[k] !== undefined) CONFIG[k] = cachedMenu.config[k]; });
+      var cc = cachedMenu.config;
+      if(typeof cc.storeName === "string" && cc.storeName.trim())
+        CONFIG.storeName = cc.storeName.trim().slice(0, 80);
+      if(typeof cc.deliveryFee === "number" && isFinite(cc.deliveryFee) &&
+         cc.deliveryFee >= 0 && cc.deliveryFee <= 100000)
+        CONFIG.deliveryFee = Math.round(cc.deliveryFee);
+      if(typeof cc.minOrder === "number" && isFinite(cc.minOrder) &&
+         cc.minOrder >= 0 && cc.minOrder <= 1000000)
+        CONFIG.minOrder = Math.round(cc.minOrder);
+      if(Array.isArray(cc.openDays))
+        CONFIG.openDays = cc.openDays.map(Number)
+          .filter(function(d){ return d>=0 && d<=6 && Math.round(d)===d; });
+      if(/^([01]?\d|2[0-3]):[0-5]\d$/.test(cc.openTime || "")) CONFIG.openTime = cc.openTime;
+      if(/^([01]?\d|2[0-3]):[0-5]\d$/.test(cc.closeTime || "")) CONFIG.closeTime = cc.closeTime;
+      CONFIG.paused = cc.paused === true;
+      CONFIG.pausedDates = Array.isArray(cc.pausedDates)
+        ? cc.pausedDates.filter(function(d){
+            return typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d);
+          }).slice(0, 366) : [];
       FEE = CONFIG.deliveryFee;
     }
   } catch(e) {}
@@ -1202,7 +1229,42 @@
   }
 
   function money(cents){
-    return "R$ " + (cents/100).toFixed(2).replace(".", ",");
+    var n = Number(cents);
+    if(!isFinite(n)) n = 0;
+    return "R$ " + (n/100).toFixed(2).replace(".", ",");
+  }
+  // Número seguro p/ HTML: campo "numérico" vindo do banco/cache pode ser
+  // texto malicioso — nunca entra cru em innerHTML (XSS guardado).
+  function numSeguro(v){
+    var n = Number(v);
+    return isFinite(n) ? n : 0;
+  }
+  function qtdSegura(v){
+    return Math.max(0, Math.min(999, Math.round(numSeguro(v))));
+  }
+  function estoqueSeguro(v){
+    if(v === null || v === undefined || v === "") return null;
+    var n = Number(v);
+    return isFinite(n) ? Math.max(0, Math.min(99999, Math.round(n))) : null;
+  }
+  // Foto de produto: só data:image raster (jpeg/png/webp/gif, base64 puro),
+  // http(s) ou caminho do próprio site. javascript:/data:text/html/SVG fora.
+  function imgSegura(v){
+    if(typeof v !== "string") return "";
+    var t = v.trim();
+    if(/^data:image\/(jpeg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(t)) return t;
+    if(/^https?:\/\/[^\s"'<>]+$/i.test(t)) return t;
+    if(/^\/[A-Za-z0-9._~%/-]+$/.test(t) && t.indexOf("//") !== 0) return t;
+    if(/^[A-Za-z0-9._~-]+\.(png|jpe?g|webp|gif)$/i.test(t)) return t;
+    return "";
+  }
+  // Valor dentro de seletor de atributo entre aspas simples.
+  function selAttr(v){
+    return String(v == null ? "" : v).replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+  }
+  function codigoErroSeguro(err){
+    var c = err && err.code != null ? String(err.code) : "";
+    return /^[A-Za-z0-9_-]{1,64}$/.test(c) ? c : "";
   }
   function esc(s){
     return String(s).replace(/[&<>"']/g, function(c){
@@ -1232,6 +1294,21 @@
   function pixIsPaid(status, pagamentoStatus){
     return pagamentoStatus === "pago" ||
       ["aguardando","aceito","pronto","saiu","entregue"].indexOf(status) >= 0;
+  }
+  /* Comprovante Pix no detalhe: valor/hora da confirmação gravados pelo
+     Worker. Pedido antigo sem os campos usa total/pagoEm, sem quebrar. */
+  function pixReceiptLineHtml(o){
+    if(!o || o.pagamento !== "pix" || o.pagamentoStatus !== "pago") return "";
+    var valor = numSeguro(o.pixValorPagoCentavos) > 0
+      ? o.pixValorPagoCentavos : o.total;
+    var ts = o.pixConfirmadoEm || o.pagoEm;
+    var d = ts && ts.toDate ? ts.toDate() : (ts ? new Date(ts) : null);
+    var quando = d && !isNaN(d.getTime())
+      ? d.toLocaleString("pt-BR", {timeZone:"America/Sao_Paulo",
+          day:"2-digit", month:"2-digit", hour:"2-digit", minute:"2-digit"})
+      : "";
+    return "<div class='sum-line'><span>💠 Pagamento confirmado ✅</span><span>" +
+      money(valor) + (quando ? " · " + esc(quando) : "") + "</span></div>";
   }
   function pixIsExpired(status, pagamentoStatus){
     return status === "cancelado" ||
@@ -1489,26 +1566,27 @@
   function itemCard(p){
     var sold = isSoldOut(p);
     var fav = !!favorites[p.id];
-    return "<article class='item"+(sold?" is-soldout":"")+"' data-id='"+p.id+"'>" +
-      "<button type='button' class='fav-btn"+(fav?" on":"")+"' data-fav='"+p.id+"' aria-pressed='"+fav+"' aria-label='"+(fav?"Remover ":"Favoritar ")+esc(p.name)+"'>"+(fav?"♥":"♡")+"</button>" +
-      "<div class='thumb'><img src='"+p.img+"' alt='"+esc(p.alt||p.name)+"' loading='lazy' decoding='async'></div>" +
+    var pid = esc(p.id), pimg = esc(imgSegura(p.img)), pstock = estoqueSeguro(p.stock);
+    return "<article class='item"+(sold?" is-soldout":"")+"' data-id='"+pid+"'>" +
+      "<button type='button' class='fav-btn"+(fav?" on":"")+"' data-fav='"+pid+"' aria-pressed='"+fav+"' aria-label='"+(fav?"Remover ":"Favoritar ")+esc(p.name)+"'>"+(fav?"♥":"♡")+"</button>" +
+      "<div class='thumb'><img src='"+pimg+"' alt='"+esc(p.alt||p.name)+"' loading='lazy' decoding='async'></div>" +
       "<div class='body'>" +
         "<h3>"+esc(p.name)+"</h3><p class='desc'>"+esc(p.desc||"")+"</p>" +
         (p.bestSeller ? "<span><span class='best-badge'>🔥 Mais vendido</span></span>" : "") +
         (sold ? "<span><span class='soldout-badge'>Esgotado</span></span>"
-              : (p.stock!=null ? "<span class='stock"+(p.stock<=5?" low":"")+"'>"+(p.stock<=5?("Restam só "+p.stock+"!"):("Em estoque: "+p.stock))+"</span>" : "")) +
+              : (pstock!=null ? "<span class='stock"+(pstock<=5?" low":"")+"'>"+(pstock<=5?("Restam só "+pstock+"!"):("Em estoque: "+pstock))+"</span>" : "")) +
         (p.flavors && p.flavors.length
-          ? "<select class='flavor' data-flavor='"+p.id+"' aria-label='Escolha o sabor de "+esc(p.name)+"'" + (sold?" disabled":"") + ">" +
+          ? "<select class='flavor' data-flavor='"+pid+"' aria-label='Escolha o sabor de "+esc(p.name)+"'" + (sold?" disabled":"") + ">" +
             "<option value=''>Escolha o sabor…</option>" +
             p.flavors.map(function(f){ return "<option value='"+esc(f)+"'>"+esc(f)+"</option>"; }).join("") +
             "</select>"
           : "") +
         "<div class='foot'><span class='price'>"+money(p.price)+"</span>" +
-          "<button class='add' data-add='"+p.id+"' aria-label='Adicionar "+esc(p.name)+" à sacola'>Adicionar</button>" +
-          "<span class='stepper hidden' data-stepper='"+p.id+"'>" +
-            "<button data-dec='"+p.id+"|' aria-label='Diminuir "+esc(p.name)+"'>−</button>" +
-            "<span class='qty' data-qty='"+p.id+"'>0</span>" +
-            "<button data-inc='"+p.id+"|' aria-label='Aumentar "+esc(p.name)+"'>+</button>" +
+          "<button class='add' data-add='"+pid+"' aria-label='Adicionar "+esc(p.name)+" à sacola'>Adicionar</button>" +
+          "<span class='stepper hidden' data-stepper='"+pid+"'>" +
+            "<button data-dec='"+pid+"|' aria-label='Diminuir "+esc(p.name)+"'>−</button>" +
+            "<span class='qty' data-qty='"+pid+"'>0</span>" +
+            "<button data-inc='"+pid+"|' aria-label='Aumentar "+esc(p.name)+"'>+</button>" +
           "</span>" +
         "</div>" +
       "</div>" +
@@ -1575,12 +1653,17 @@
   function fee(){ return delivery() ? FEE : 0; }
   function total(){ return subtotal() + fee(); }
 
+  var MAX_QTD_ITEM = 99;    // teto por item/sabor (igual ao servidor)
+  var MAX_QTD_TOTAL = 200;  // teto de unidades na sacola (igual ao servidor)
   function setQty(key, qty){
     var p = byId[keyId(key)];
     if(!p){ delete cart[key]; render(); return; }
-    var max = 99;
-    if(p.stock!=null) max = Math.max(0, p.stock - (qtyOfProduct(p.id) - (cart[key]||0)));
-    qty = Math.min(qty, max);
+    var max = MAX_QTD_ITEM;
+    // Teto total: os outros itens já ocupam parte da sacola.
+    max = Math.min(max, Math.max(0, MAX_QTD_TOTAL - (count() - (cart[key]||0))));
+    if(p.stock!=null) max = Math.min(max,
+      Math.max(0, estoqueSeguro(p.stock) - (qtyOfProduct(p.id) - (cart[key]||0))));
+    qty = Math.min(Math.max(0, Math.round(numSeguro(qty))), max);
     if(qty<=0) delete cart[key]; else cart[key]=qty;
     render();
   }
@@ -1610,18 +1693,18 @@
       var hasFlavors = !!(p.flavors && p.flavors.length);
       var sold = isSoldOut(p);
       var atStock = p.stock!=null && q>=p.stock;
-      menu.querySelectorAll("[data-add='"+p.id+"']").forEach(function(addBtn){
+      menu.querySelectorAll("[data-add='"+selAttr(p.id)+"']").forEach(function(addBtn){
         addBtn.classList.toggle("hidden", q>0 && !hasFlavors);
         addBtn.disabled = !state.open || sold || atStock;
         addBtn.textContent = sold ? "Esgotado" : (!state.open ? (state.paused ? "Pausado" : "Fechado") : (atStock ? "Sem estoque" : "Adicionar"));
       });
-      menu.querySelectorAll("[data-stepper='"+p.id+"']").forEach(function(stepper){
+      menu.querySelectorAll("[data-stepper='"+selAttr(p.id)+"']").forEach(function(stepper){
         stepper.classList.toggle("hidden", q===0 || hasFlavors);
         stepper.querySelectorAll("button").forEach(function(b){
           b.disabled = !state.open || (b.hasAttribute("data-inc") && atStock);
         });
       });
-      menu.querySelectorAll("[data-qty='"+p.id+"']").forEach(function(qtyEl){
+      menu.querySelectorAll("[data-qty='"+selAttr(p.id)+"']").forEach(function(qtyEl){
         qtyEl.textContent = q;
       });
     });
@@ -1642,12 +1725,12 @@
       var atStock = p.stock!=null && qtyOfProduct(p.id)>=p.stock;
       lines +=
       "<div class='line'>" +
-        "<img class='thumb2' src='"+p.img+"' alt='' loading='lazy' decoding='async'>" +
+        "<img class='thumb2' src='"+esc(imgSegura(p.img))+"' alt='' loading='lazy' decoding='async'>" +
         "<div class='info2'><div class='name'>"+esc(label)+"</div>" +
         "<div class='unit'>"+money(p.price)+" cada</div></div>" +
         "<span class='stepper'>" +
           "<button type='button' data-dec='"+esc(k)+"'"+(state.open?"":" disabled")+" aria-label='Diminuir "+esc(label)+"'>−</button>" +
-          "<span class='qty'>"+q+"</span>" +
+          "<span class='qty'>"+qtdSegura(q)+"</span>" +
           "<button type='button' data-inc='"+esc(k)+"'"+((state.open && !atStock)?"":" disabled")+" aria-label='Aumentar "+esc(label)+"'>+</button>" +
         "</span>" +
         "<span class='ltotal'>"+money(p.price*q)+"</span>" +
@@ -1736,8 +1819,8 @@
     if(t.hasAttribute("data-add")){
       var pid = t.getAttribute("data-add"), prod = byId[pid];
       var card = t.closest(".item");
-      var sel = card ? card.querySelector("[data-flavor='"+pid+"']")
-                     : menu.querySelector("[data-flavor='"+pid+"']");
+      var sel = card ? card.querySelector("[data-flavor='"+selAttr(pid)+"']")
+                     : menu.querySelector("[data-flavor='"+selAttr(pid)+"']");
       var flavor = sel ? sel.value : "";
       if(prod && prod.flavors && prod.flavors.length && !flavor){
         sel.classList.add("err"); sel.focus();
@@ -1794,17 +1877,56 @@
   /* ----- meus dados: nome/endereço salvos neste aparelho (localStorage) ----- */
   var PROFILE_KEY = "casaDoLancheCliente";
   function validGps(g){
-    return g && isFinite(g.lat) && isFinite(g.lng) &&
-      Math.abs(g.lat) <= 90 && Math.abs(g.lng) <= 180
-      ? {lat:Number(g.lat), lng:Number(g.lng),
-         acc:isFinite(g.acc) ? Math.round(Number(g.acc)) : null} : null;
+    // Só número de verdade (null/texto virariam 0) e nunca 0,0 (meio do
+    // oceano = GPS vazio disfarçado): sem GPS válido, exige endereço.
+    if(!g || typeof g.lat !== "number" || typeof g.lng !== "number" ||
+       !isFinite(g.lat) || !isFinite(g.lng) ||
+       Math.abs(g.lat) > 90 || Math.abs(g.lng) > 180 ||
+       (g.lat === 0 && g.lng === 0)) return null;
+    return {lat:g.lat, lng:g.lng,
+      acc:(typeof g.acc === "number" && isFinite(g.acc) && g.acc >= 0)
+        ? Math.round(g.acc) : null};
   }
   // Foto de perfil: JPEG pequeno (128x128, teto ~40KB em base64) guardado
   // no aparelho e enviado no documento do pedido p/ a loja identificar.
   var profilePhoto = null;
   function validPhoto(v){
-    return (typeof v === "string" && v.length <= 40960 &&
-      /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(v)) ? v : null;
+    if(typeof v !== "string" || v.length > 40960) return null;
+    var m = /^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/.exec(v);
+    if(!m) return null;
+    // Confere o conteúdo real (magic bytes), não só o rótulo do data URL.
+    try {
+      var bin = atob(m[2].slice(0, 64));
+      var b = function(i){ return bin.charCodeAt(i); };
+      var ok = m[1] === "jpeg" ? (b(0)===0xFF && b(1)===0xD8 && b(2)===0xFF)
+        : m[1] === "png" ? (b(0)===0x89 && b(1)===0x50 && b(2)===0x4E && b(3)===0x47)
+        : (bin.slice(0,4) === "RIFF" && bin.slice(8,12) === "WEBP");
+      return ok ? v : null;
+    } catch(e) { return null; }
+  }
+  // Tipo real do arquivo escolhido (magic bytes), antes de decodificar:
+  // renomear .html/.svg para .jpg não passa. Teto de tamanho também.
+  function fotoArquivoValida(file){
+    if(!file || !file.size || file.size > 15 * 1024 * 1024) return Promise.resolve(false);
+    var ler = file.slice(0, 16).arrayBuffer
+      ? file.slice(0, 16).arrayBuffer()
+      : new Promise(function(res, rej){
+          var r = new FileReader();
+          r.onload = function(){ res(r.result); };
+          r.onerror = rej;
+          r.readAsArrayBuffer(file.slice(0, 16));
+        });
+    return ler.then(function(buf){
+      var b = new Uint8Array(buf);
+      var txt = function(a, z){ return String.fromCharCode.apply(null, b.slice(a, z)); };
+      if(b[0]===0xFF && b[1]===0xD8 && b[2]===0xFF) return true;              // JPEG
+      if(b[0]===0x89 && b[1]===0x50 && b[2]===0x4E && b[3]===0x47) return true; // PNG
+      if(txt(0,4)==="RIFF" && txt(8,12)==="WEBP") return true;                // WebP
+      if(txt(0,4)==="GIF8") return true;                                      // GIF
+      if(txt(4,8)==="ftyp" && /^(avif|avis|heic|heix|hevc|mif1|msf1)/.test(txt(8,12)))
+        return true;                                                          // AVIF/HEIC
+      return false;
+    }).catch(function(){ return false; });
   }
   function loadProfile(){
     try {
@@ -1841,6 +1963,12 @@
   // Comprime no aparelho: recorte quadrado central, 128x128 JPEG,
   // baixando qualidade/tamanho até caber no teto de ~40KB base64.
   function compressPhoto(file){
+    return fotoArquivoValida(file).then(function(ok){
+      if(!ok) throw new Error("tipo");
+      return compressPhotoReal(file);
+    });
+  }
+  function compressPhotoReal(file){
     var load = function(){
       if(window.createImageBitmap)
         return createImageBitmap(file, {imageOrientation:"from-image"})
@@ -1906,6 +2034,11 @@
       btn.textContent = "📍 Usar minha localização";
       gpsLocation = validGps({lat:pos.coords.latitude, lng:pos.coords.longitude,
                               acc:pos.coords.accuracy});
+      if(!gpsLocation){
+        el.className = "gps-status err";
+        el.textContent = "A localização veio inválida. Tente de novo ou digite o endereço.";
+        return;
+      }
       $("fAddr").classList.remove("invalid");
       storeProfile($("custName").value.trim(), $("custAddr").value.trim(), gpsLocation);
       renderGpsStatus();
@@ -2109,7 +2242,7 @@
   }
   function orderCardHtml(o, finished){
     var itens = (o.itens || []).map(function(it){
-      return it.qtd + "x " + it.nome;
+      return qtdSegura(it && it.qtd) + "x " + String((it && it.nome) || "");
     }).join(", ");
     var meta = [fmtOrderWhen(o.criadoEmMs), itens,
       o.pagamento === "pix" ? "Pix" : o.pagamento === "dinheiro" ? "Dinheiro" : ""]
@@ -2122,7 +2255,7 @@
       "</span> <span class='oc-status'>" + esc(shortStatus(o)) + "</span>" +
       ((window.__chatUnreadCliente && window.__chatUnreadCliente[o.id])
         ? "<span class='oc-chat-badge'>💬 " +
-          (window.__chatUnreadCliente[o.id] > 9 ? "9+" : window.__chatUnreadCliente[o.id]) +
+          (qtdSegura(window.__chatUnreadCliente[o.id]) > 9 ? "9+" : qtdSegura(window.__chatUnreadCliente[o.id])) +
           "</span>" : "") +
       (meta ? "<span class='oc-meta' style='display:block'>" + esc(meta) + "</span>" : "") +
       "</span>" +
@@ -2293,10 +2426,12 @@
       pixActs.classList.add("hidden");
     }
     var items = (o.itens || []).map(function(it){
-      return "<div class='sum-line'><div>" + esc(it.nome) +
+      it = it || {};
+      var q = qtdSegura(it.qtd);
+      return "<div class='sum-line'><div>" + esc(it.nome || "") +
         (it.sabor ? " (" + esc(it.sabor) + ")" : "") +
-        "<div class='q'>" + it.qtd + (it.qtd===1 ? " unidade" : " unidades") + "</div></div>" +
-        "<b>" + money(it.preco * it.qtd) + "</b></div>";
+        "<div class='q'>" + q + (q===1 ? " unidade" : " unidades") + "</div></div>" +
+        "<b>" + money(numSeguro(it.preco) * q) + "</b></div>";
     }).join("");
     $("myOrderItems").innerHTML =
       "<div class='order-summary'><h3>🛍️ Resumo do pedido</h3>" + items +
@@ -2306,14 +2441,16 @@
             ? "<span class='pix-paid-badge'>Pago no Pix ✅</span>"
             : o.status === "cancelado" ? "Pix — expirado" : "Pix — aguardando pagamento")
         : "Dinheiro" + (o.trocoPara ? " (troco para " + money(o.trocoPara) + ")" : "")) +
-      "</span></div>" +
+      "</span></div>" + pixReceiptLineHtml(o) +
       "<div class='sum-total'><span>🏷️ Total</span><span>" + money(o.total || 0) + "</span></div></div>" +
       "<div class='order-addr'><span class='pin'>📍</span><div><b>" +
       (o.tipo === "retirada" ? "Retirada no local" : "Endereço de entrega") + "</b><br>" +
       "<span style='color:var(--muted)'>" +
       (o.tipo === "retirada" ? "Rua Wilson Ribeiro, 181, Pirapemas-MA"
-        : esc(o.endereco || (o.latitude != null ? "Localização GPS enviada 📍" : "")) +
-          (o.endereco && o.latitude != null ? " · 📍 GPS enviado" : "")) +
+        : esc(o.endereco || (validGps({lat:o.latitude, lng:o.longitude})
+            ? "Localização GPS enviada 📍" : "")) +
+          (o.endereco && validGps({lat:o.latitude, lng:o.longitude})
+            ? " · 📍 GPS enviado" : "")) +
       "</span></div></div>";
     var msg = "Olá, " + CONFIG.storeName + "! Sobre meu pedido " +
       (o.numero ? "#" + o.numero : "") + " (" + info.title + ")";
@@ -2355,7 +2492,7 @@
       estado === "encerrado" ? "💬 Chat encerrado" :
       estado === "leitura" ? "💬 Ver conversa (somente leitura)" :
       "💬 Conversar sobre este pedido" +
-        (n ? "<span class='chat-badge'>" + (n > 9 ? "9+" : n) + "</span>" : "");
+        (n ? "<span class='chat-badge'>" + (qtdSegura(n) > 9 ? "9+" : qtdSegura(n)) + "</span>" : "");
   }
   window.__casaDoLancheChatEstado = chatEstadoCliente;
   window.__casaDoLancheGetOrder = function(id){
@@ -2372,17 +2509,30 @@
   window.__casaDoLancheOrderUpdate = renderMyOrder;
   /* ----- push OneSignal (fire-and-forget; a ponte AndroidPush só existe
      nos APKs — no navegador/PWA não faz nada e nunca trava o fluxo) ----- */
+  var pushTagUltima = {};
   function pushTagPedido(id){
-    try {
-      if(id && typeof window.AndroidPush !== "undefined" && window.AndroidPush &&
-         typeof window.AndroidPush.setTag === "function"){
-        window.AndroidPush.setTag("papel", "cliente");
-        window.AndroidPush.setTag("pedido_id", String(id));
-        // Tag por pedido: com vários pedidos em andamento, cada um recebe
-        // seu push (a tag única pedido_id só apontava o mais recente).
-        window.AndroidPush.setTag("pedido_" + String(id), "1");
-      }
-    } catch(e) {}
+    var gravar = function(){
+      try {
+        if(id && typeof window.AndroidPush !== "undefined" && window.AndroidPush &&
+           typeof window.AndroidPush.setTag === "function"){
+          window.AndroidPush.setTag("papel", "cliente");
+          window.AndroidPush.setTag("pedido_id", String(id));
+          // Tag por pedido: com vários pedidos em andamento, cada um recebe
+          // seu push (a tag única pedido_id só apontava o mais recente).
+          window.AndroidPush.setTag("pedido_" + String(id), "1");
+        }
+      } catch(e) {}
+    };
+    gravar();
+    // Regrava apos 3s/10s (igual Admin/Entregador): se a primeira chamada
+    // cair antes do OneSignal assentar, a tag nao se perde. Janela de 15s
+    // por pedido evita repetir a cada renderizacao.
+    var agora = Date.now();
+    if(id && agora - (pushTagUltima[id] || 0) > 15000){
+      pushTagUltima[id] = agora;
+      setTimeout(gravar, 3000);
+      setTimeout(gravar, 10000);
+    }
   }
   function notifyPush(payload){
     try {
@@ -2449,8 +2599,10 @@
     var addrBad = d.isDelivery && !d.addr && !d.gps;
     $("fAddr").classList.toggle("invalid", addrBad);
     if(addrBad){ ok=false; if(!firstBad) firstBad = $("custAddr"); }
+    // Teto do troco: até R$ 1.000 (nota maior que isso a loja não troca).
     var trocoBad = d.pagamento !== "pix" && d.trocoPara != null &&
-      (!isFinite(d.trocoPara) || d.trocoPara < total());
+      (!isFinite(d.trocoPara) || d.trocoPara < total() ||
+       (!(opts && opts.forWhats) && d.trocoPara > 100000));
     $("fTroco").classList.toggle("invalid", trocoBad);
     if(trocoBad){ ok=false; if(!firstBad) firstBad = $("custTroco"); }
     // E-mail só é obrigatório no Pix pelo sistema (comprovante do Mercado
@@ -2483,19 +2635,31 @@
     lines.push("Nome: " + d.name);
     lines.push("Recebimento: " + (d.isDelivery ? "Entrega" : "Retirada no local"));
     if(d.isDelivery && d.addr) lines.push("Endereço: " + d.addr);
-    if(d.isDelivery && d.gps)
+    var gpsWhats = d.isDelivery ? validGps(d.gps) : null;
+    if(gpsWhats)
       lines.push("📍 Localização GPS: https://www.google.com/maps?q=" +
-        d.gps.lat + "," + d.gps.lng);
+        encodeURIComponent(gpsWhats.lat + "," + gpsWhats.lng));
     lines.push(d.pagamento === "pix"
       ? "Pagamento: Pix"
       : "Pagamento: Dinheiro" + (d.trocoPara ? " (troco para " + money(d.trocoPara) + ")" : ""));
     if(d.obs) lines.push("Observação: " + d.obs);
     return "https://wa.me/" + WHATSAPP + "?text=" + encodeURIComponent(lines.join("\n"));
   }
-  function checkoutGuard(){
+  function checkoutGuard(opts){
     refreshHours();
     if(!state.open) return false;
     if(count()===0) return false;
+    if(!(opts && opts.forWhats) && (count() > MAX_QTD_TOTAL || total() > 200000)){
+      // Sacola acima do teto do servidor (200 itens / R$ 2.000): pedido grande assim é
+      // combinado direto com a loja no WhatsApp.
+      var el = $("orderError");
+      el.textContent = "Pedido muito grande para enviar por aqui (máximo de " +
+        MAX_QTD_TOTAL + " itens). Diminua a sacola ou combine com a loja " +
+        "pelo WhatsApp abaixo — sua sacola continua montada.";
+      el.classList.remove("hidden");
+      el.scrollIntoView({behavior:"smooth", block:"center"});
+      return false;
+    }
     if(delivery() && CONFIG.minOrder > 0 && subtotal() < CONFIG.minOrder){
       render();
       $("minWarning").scrollIntoView({behavior:"smooth", block:"center"});
@@ -2504,7 +2668,7 @@
     return true;
   }
   $("whatsBtn").addEventListener("click", function(){
-    if(!checkoutGuard()) return;
+    if(!checkoutGuard({forWhats:true})) return;
     var d = buildOrderData();
     if(!validateCheckout(d, {forWhats:true})) return;
     storeProfile(d.name, d.addr, d.gps);
@@ -2540,10 +2704,11 @@
     if(isPix) order.emailCliente = d.email;
     var fotoPedido = validPhoto(profilePhoto);
     if(fotoPedido) order.fotoCliente = fotoPedido;
-    if(d.isDelivery && d.gps){
-      order.latitude = d.gps.lat;
-      order.longitude = d.gps.lng;
-      if(d.gps.acc != null) order.precisaoGps = d.gps.acc;
+    var gpsOk = d.isDelivery ? validGps(d.gps) : null;
+    if(gpsOk){
+      order.latitude = gpsOk.lat;
+      order.longitude = gpsOk.lng;
+      if(gpsOk.acc != null) order.precisaoGps = gpsOk.acc;
     }
     // Documento limpo p/ a regra do Firestore: tipos certos, sem undefined,
     // nome dentro do limite da regra (80) e valores inteiros em centavos.
@@ -2557,7 +2722,7 @@
       : Math.round(Number(order.trocoPara) || 0);
     order.itens = (order.itens || []).slice(0, 50).map(function(it){
       return {id:String(it.id || ""), nome:String(it.nome || ""),
-              qtd:Math.max(1, Math.round(Number(it.qtd) || 1)),
+              qtd:Math.max(1, Math.min(MAX_QTD_ITEM, Math.round(Number(it.qtd) || 1))),
               preco:Math.round(Number(it.preco) || 0),
               sabor:String(it.sabor || "")};
     });
@@ -2569,8 +2734,23 @@
     // o total daqui vai só como "esperado" para detectar preço que mudou
     // com a sacola aberta (409 valores_atualizados, sem criar o pedido).
     // chaveCliente torna o retry idempotente (não duplica o pedido).
-    var chaveCliente = "ped-" + Date.now().toString(36) + "-" +
-      Math.random().toString(36).slice(2, 12);
+    // Chave de idempotência forte (UUID aleatório do crypto), sempre
+    // enviada e igual nos retries deste toque: não duplica o pedido.
+    var chaveCliente = (function(){
+      try {
+        if(window.crypto && typeof crypto.randomUUID === "function")
+          return "ped-" + crypto.randomUUID();
+        if(window.crypto && crypto.getRandomValues){
+          var bytes = new Uint8Array(16);
+          crypto.getRandomValues(bytes);
+          return "ped-" + Array.prototype.map.call(bytes, function(b){
+            return ("0" + b.toString(16)).slice(-2);
+          }).join("");
+        }
+      } catch(e) {}
+      return "ped-" + Date.now().toString(36) + "-" +
+        Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
+    })();
     var criarNoServidor = function(){
       var ctrl = ("AbortController" in window) ? new AbortController() : null;
       var timer = ctrl ? setTimeout(function(){ ctrl.abort(); }, 15000) : null;
@@ -2590,6 +2770,10 @@
           e.valores = data && data.valores;
           e.produtoId = data && data.produtoId;
           e.minimo = data && data.minimo;
+          e.mensagem = data && (data.mensagem || data.message || data.detalhe);
+          e.motivo = data && data.motivo;
+          e.reabreEm = data && (data.reabreEm || data.proximaAbertura ||
+            data.voltaEm || data.reabre || data.volta || data.proxima);
           throw e;
         });
       }, function(err){
@@ -2616,16 +2800,18 @@
       };
       return waitCreate(40);
     };
+    // Validação/recusa do servidor (preço mudou, esgotado, mínimo, loja
+    // fechada/pausada, limite de pedidos): NUNCA cria por fora — senão o
+    // caminho direto furaria a trava do servidor. Só rede/5xx cai p/ direto.
+    var recusaServidor = function(err){
+      return err && [400, 401, 403, 409, 422, 429].indexOf(err.status) >= 0;
+    };
     criarNoServidor().catch(function(err){
-      // Validação do servidor (preço mudou, esgotado, mínimo): não cria
-      // por fora — a pessoa confere e confirma de novo.
-      if(err && (err.status === 409 || err.status === 422 || err.status === 400))
-        throw err;
+      if(recusaServidor(err)) throw err;
       return new Promise(function(r){ setTimeout(r, 1200); })
         .then(criarNoServidor)
         .catch(function(err2){
-          if(err2 && (err2.status === 409 || err2.status === 422 || err2.status === 400))
-            throw err2;
+          if(recusaServidor(err2)) throw err2;
           return criarDireto();
         });
     }).then(function(res){
@@ -2666,14 +2852,57 @@
   });
   function showOrderError(d, err){
     var el = $("orderError");
+    var codigo = codigoErroSeguro(err);
+    // Loja fechada/pausada segundo o SERVIDOR (horário/pausa mudou com a
+    // sacola aberta): mensagem clara, sacola intacta, sem criar pedido.
+    var pistaLoja = codigo + " " + String(err && err.motivo || "") + " " +
+      String(err && err.mensagem || "").toLowerCase();
+    if(err && (/loja|fechad|pausad|horario|indisponivel|nao_aceitando/.test(pistaLoja) ||
+        (err.status === 403 && !codigo))){
+      if(window.__casaDoLancheRefreshMenu) window.__casaDoLancheRefreshMenu();
+      refreshHours(); render();
+      var pausada = /pausad/.test(pistaLoja);
+      el.innerHTML = (pausada
+          ? "⏸ A loja está <b>pausada</b> e não está recebendo pedidos agora. "
+          : "🕐 A loja está <b>fechada</b> no momento e não está recebendo pedidos agora. ") +
+        (err.mensagem ? esc(String(err.mensagem).slice(0, 200)) + " " : "") +
+        (err.reabreEm ? "Volta " + esc(String(err.reabreEm).slice(0, 80)) + ". " : "") +
+        "Sua sacola continua montada — é só enviar quando a loja reabrir.";
+      el.classList.remove("hidden");
+      el.scrollIntoView({behavior:"smooth", block:"center"});
+      return;
+    }
+    if(err && (err.status === 429 || /limite|muitas|rate/.test(codigo))){
+      el.innerHTML = "⏳ Muitos pedidos em pouco tempo neste aparelho. " +
+        "Aguarde um pouco e tente de novo — sua sacola continua montada.";
+      el.classList.remove("hidden");
+      el.scrollIntoView({behavior:"smooth", block:"center"});
+      return;
+    }
+    if(err && (codigo === "total_acima_limite" || codigo === "itens_invalidos" ||
+               codigo === "troco_invalido" || codigo === "dados_invalidos")){
+      el.innerHTML = codigo === "troco_invalido"
+        ? "Confira o valor do troco (precisa ser maior que o total e até R$ 1.000) " +
+          "e tente de novo — sua sacola continua montada."
+        : "Esse pedido passou do limite do sistema (quantidade ou valor total). " +
+          "Diminua a sacola ou combine com a loja pelo WhatsApp abaixo — " +
+          "sua sacola continua montada.";
+      el.classList.remove("hidden");
+      el.scrollIntoView({behavior:"smooth", block:"center"});
+      return;
+    }
     if(err && err.code === "valores_atualizados" && err.valores){
       // Preço/taxa mudou com a sacola aberta: atualiza os preços na tela
       // e pede uma nova confirmação com o total oficial.
       (err.valores.itens || []).forEach(function(it){
-        if(byId[it.id]) byId[it.id].price = it.preco;
+        var preco = Number(it && it.preco);
+        if(it && byId[it.id] && isFinite(preco) && preco >= 0 && preco <= 1000000)
+          byId[it.id].price = Math.round(preco);
       });
-      if(typeof err.valores.taxa === "number" && d.isDelivery){
-        CONFIG.deliveryFee = err.valores.taxa; FEE = err.valores.taxa;
+      if(typeof err.valores.taxa === "number" && isFinite(err.valores.taxa) &&
+         err.valores.taxa >= 0 && err.valores.taxa <= 100000 && d.isDelivery){
+        CONFIG.deliveryFee = Math.round(err.valores.taxa);
+        FEE = CONFIG.deliveryFee;
       }
       render();
       el.innerHTML = "Os preços foram atualizados pela loja. " +
@@ -2697,7 +2926,7 @@
     el.innerHTML = "Não consegui enviar o pedido pelo sistema agora. " +
       "Toque em <b>“Prefiro pedir pelo WhatsApp”</b> abaixo para enviar do jeito de antes — " +
       "seu pedido não se perde." +
-      (err && err.code ? " <small>(código: " + err.code + ")</small>" : "");
+      (codigo ? " <small>(código: " + esc(codigo) + ")</small>" : "");
     el.classList.remove("hidden");
     el.scrollIntoView({behavior:"smooth", block:"center"});
     console.warn("Pedido: falha ao gravar no Firestore.", err && err.code);
@@ -2838,11 +3067,15 @@
     $("pixOrderNum").textContent = pixState.numero ? "#" + pixState.numero : "#—";
     $("pixTotal").textContent = pixState.total != null ? money(pixState.total) : "—";
     if(data.qrCodeBase64 && data.qrCodeBase64 !== pixState.qrBase64){
-      pixState.qrBase64 = data.qrCodeBase64;
       var b64 = String(data.qrCodeBase64);
-      $("pixQrImg").src = b64.indexOf("data:") === 0
-        ? b64 : "data:image/png;base64," + b64;
-      $("pixQrImg").classList.remove("hidden");
+      // Só PNG/JPEG base64 puro vira src — nada de data:text/html etc.
+      var qrSrc = /^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(b64) ? b64
+        : /^[A-Za-z0-9+/=]+$/.test(b64) ? "data:image/png;base64," + b64 : "";
+      if(qrSrc){
+        pixState.qrBase64 = data.qrCodeBase64;
+        $("pixQrImg").src = qrSrc;
+        $("pixQrImg").classList.remove("hidden");
+      }
     }
     $("pixCopyText").textContent = pixState.qrCode || "";
     $("pixLoading").classList.add("hidden");
@@ -3055,18 +3288,23 @@
   function applyConfig(cfg){
     if(!cfg || typeof cfg !== "object") return;
     if(typeof cfg.storeName === "string" && cfg.storeName.trim())
-      CONFIG.storeName = cfg.storeName.trim();
-    if(typeof cfg.deliveryFee === "number" && cfg.deliveryFee >= 0)
+      CONFIG.storeName = cfg.storeName.trim().slice(0, 80);
+    if(typeof cfg.deliveryFee === "number" && isFinite(cfg.deliveryFee) &&
+       cfg.deliveryFee >= 0 && cfg.deliveryFee <= 100000)
       CONFIG.deliveryFee = Math.round(cfg.deliveryFee);
-    if(typeof cfg.minOrder === "number" && cfg.minOrder >= 0)
+    if(typeof cfg.minOrder === "number" && isFinite(cfg.minOrder) &&
+       cfg.minOrder >= 0 && cfg.minOrder <= 1000000)
       CONFIG.minOrder = Math.round(cfg.minOrder);
     if(Array.isArray(cfg.openDays))
-      CONFIG.openDays = cfg.openDays.map(Number).filter(function(d){ return d>=0 && d<=6; });
-    if(/^\d{1,2}:\d{2}$/.test(cfg.openTime || "")) CONFIG.openTime = cfg.openTime;
-    if(/^\d{1,2}:\d{2}$/.test(cfg.closeTime || "")) CONFIG.closeTime = cfg.closeTime;
+      CONFIG.openDays = cfg.openDays.map(Number)
+        .filter(function(d){ return d>=0 && d<=6 && Math.round(d)===d; });
+    if(/^([01]?\d|2[0-3]):[0-5]\d$/.test(cfg.openTime || "")) CONFIG.openTime = cfg.openTime;
+    if(/^([01]?\d|2[0-3]):[0-5]\d$/.test(cfg.closeTime || "")) CONFIG.closeTime = cfg.closeTime;
     CONFIG.paused = cfg.paused === true;
     CONFIG.pausedDates = Array.isArray(cfg.pausedDates)
-      ? cfg.pausedDates.filter(function(d){ return /^\d{4}-\d{2}-\d{2}$/.test(d); }) : [];
+      ? cfg.pausedDates.filter(function(d){
+          return typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d);
+        }).slice(0, 366) : [];
     FEE = CONFIG.deliveryFee;
     document.title = CONFIG.storeName + " — Cardápio Digital";
     $("storeTitle").textContent = CONFIG.storeName + " — Pirapemas-MA";
@@ -3096,18 +3334,23 @@
     if(!list.length) return; // só config: mantém produtos embutidos
     PRODUCTS = list.map(function(p){
       var emb = embeddedById[p.id] || {};
+      var preco = Number(p.price);
       return {
-        id: p.id,
-        cat: p.cat || emb.cat || "lanches",
-        name: p.name || emb.name || p.id,
-        desc: p.desc != null ? p.desc : (emb.desc || ""),
-        price: typeof p.price === "number" ? p.price : (emb.price || 0),
-        img: p.img || emb.img || "",
-        alt: p.alt || emb.alt || p.name || "",
-        stock: (p.stock === null || p.stock === undefined || p.stock === "") ? null : Number(p.stock),
+        id: String(p.id),
+        cat: ["lanches","porcoes","bebidas"].indexOf(p.cat) >= 0 ? p.cat
+          : (emb.cat || "lanches"),
+        name: String(p.name || emb.name || p.id).slice(0, 120),
+        desc: String(p.desc != null ? p.desc : (emb.desc || "")).slice(0, 300),
+        price: (isFinite(preco) && preco >= 0 && preco <= 1000000)
+          ? Math.round(preco) : (emb.price || 0),
+        img: imgSegura(p.img) || emb.img || "",
+        alt: String(p.alt || emb.alt || p.name || "").slice(0, 120),
+        stock: estoqueSeguro(p.stock),
         active: p.active !== false,
         bestSeller: p.bestSeller === true,
-        flavors: Array.isArray(p.flavors) ? p.flavors.filter(Boolean) : []
+        flavors: Array.isArray(p.flavors)
+          ? p.flavors.filter(function(f){ return typeof f === "string" && f; })
+              .map(function(f){ return f.slice(0, 60); }).slice(0, 30) : []
       };
     });
     indexProducts();
@@ -3128,6 +3371,21 @@
     } catch(e) {}
   };
 
+  // IDs conhecidos do cardápio (embutidos + cache + atuais + config): se a
+  // regra negar LISTAR a coleção, o módulo lê doc a doc (get) por estes IDs.
+  window.__casaDoLancheKnownMenuIds = function(){
+    var ids = EMBEDDED.map(function(p){ return p.id; });
+    PRODUCTS.forEach(function(p){ if(ids.indexOf(p.id) < 0) ids.push(p.id); });
+    try {
+      var cache = JSON.parse(window.localStorage.getItem(MENU_CACHE_KEY) || "null");
+      ((cache && cache.products) || []).forEach(function(p){
+        if(p && p.id && ids.indexOf(String(p.id)) < 0) ids.push(String(p.id));
+      });
+    } catch(e) {}
+    if(ids.indexOf(CONFIG_ID) < 0) ids.push(CONFIG_ID);
+    return ids.slice(0, 60);
+  };
+
   render();
 })();
 </script>
@@ -3136,7 +3394,7 @@
   // o cardápio embutido acima continua valendo (fallback).
   try {
     const { initializeApp, getApps } = await import("https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js");
-    const { initializeFirestore, getFirestore, collection, doc, addDoc, onSnapshot, query, orderBy, limit, serverTimestamp, memoryLocalCache } = await import("https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js");
+    const { initializeFirestore, getFirestore, collection, doc, addDoc, getDoc, onSnapshot, query, orderBy, limit, serverTimestamp, memoryLocalCache } = await import("https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js");
     const firebaseConfig = {
       apiKey: "AIzaSyDOVyVu9YqyAEolhgUUAP7AypGFvhDKOBQ",
       authDomain: "gen-lang-client-0007053652.firebaseapp.com",
@@ -3157,21 +3415,119 @@
         {experimentalAutoDetectLongPolling: true, localCache: memoryLocalCache()},
         "ai-studio-44c20e01-5845-4ebe-9b23-879498db07e2");
     } catch (e) { db = getFirestore(app, "ai-studio-44c20e01-5845-4ebe-9b23-879498db07e2"); }
+    /* Cardápio em tempo real. A regra atual pode negar LISTAR a coleção
+       sem login (permission-denied): nesse caso NÃO fica repetindo a cada
+       3s — cai para leitura doc a doc (get/onSnapshot por ID conhecido:
+       produtos embutidos/cache + config-loja), que a regra de get permite,
+       e mantém o fallback embutido/cache se nem isso passar. Produto novo
+       criado no Admin (ID desconhecido) só aparece p/ cliente sem login
+       quando a regra liberar a listagem do cardápio (passo do dono no
+       Firestore: allow list só em cardapio_produtos) — ver relatório. */
     let unsubProducts = null, productsRetry = null;
+    let productsBackoffMs = 3000, productsListDenied = false;
+    let productsListRetry = null, docInitialDone = false;
+    let docUnsubs = {}, docDocs = {}, docInitialPending = 0, docApplyTimer = null;
+    const applyDocDocs = () => {
+      const list = Object.keys(docDocs).map(id => docDocs[id])
+        .sort((a,b) => (Number(a.order) || 999) - (Number(b.order) || 999));
+      if (list.length && window.__casaDoLancheSetProducts)
+        window.__casaDoLancheSetProducts(list);
+    };
+    const scheduleDocApply = () => {
+      if (docInitialPending > 0) return; // espera a 1ª leva completa
+      if (docApplyTimer) clearTimeout(docApplyTimer);
+      docApplyTimer = setTimeout(applyDocDocs, 250);
+    };
+    const subscribeKnownDocs = () => {
+      const ids = (window.__casaDoLancheKnownMenuIds
+        ? window.__casaDoLancheKnownMenuIds() : ["config-loja"])
+        .filter(id => !docUnsubs[id]);
+      if (!ids.length) return;
+      if (!docInitialDone) {
+        docInitialPending = ids.length;
+        // Teto p/ a 1ª leva: doc que não responder não trava o cardápio.
+        setTimeout(() => {
+          docInitialPending = 0; docInitialDone = true; scheduleDocApply();
+        }, 4000);
+      }
+      let denied = 0;
+      ids.forEach((id) => {
+        docUnsubs[id] = onSnapshot(doc(db, "cardapio_produtos", id), (snap) => {
+          if (docInitialPending > 0 && --docInitialPending === 0)
+            docInitialDone = true;
+          if (snap.exists()) docDocs[id] = { id: snap.id, ...snap.data() };
+          else delete docDocs[id];
+          scheduleDocApply();
+        }, (err) => {
+          if (docInitialPending > 0 && --docInitialPending === 0)
+            docInitialDone = true;
+          if (docUnsubs[id]) { try { docUnsubs[id](); } catch(e) {} delete docUnsubs[id]; }
+          if (err && err.code === "permission-denied") {
+            denied++;
+            // Nem get passa: para tudo e só tenta de novo em 5 min
+            // (fallback embutido/cache continua valendo, sem gastar rede).
+            if (denied >= ids.length && !productsRetry)
+              productsRetry = setTimeout(() => {
+                productsRetry = null; productsListDenied = false;
+                subscribeProducts();
+              }, 5 * 60 * 1000);
+          } else if (!productsRetry) {
+            productsRetry = setTimeout(() => {
+              productsRetry = null; subscribeKnownDocs();
+            }, Math.min(productsBackoffMs, 60000));
+            productsBackoffMs = Math.min(productsBackoffMs * 2, 60000);
+          }
+          scheduleDocApply();
+        });
+      });
+    };
     const subscribeProducts = () => {
-      if (unsubProducts) return;
+      if (unsubProducts || productsListDenied) return;
       unsubProducts = onSnapshot(collection(db, "cardapio_produtos"), (snap) => {
+        productsBackoffMs = 3000;
+        if (Object.keys(docUnsubs).length) {
+          Object.keys(docUnsubs).forEach(id => {
+            try { docUnsubs[id](); } catch(e) {}
+          });
+          docUnsubs = {}; docDocs = {};
+        }
         const list = snap.docs.map(d => ({ id: d.id, ...d.data() }))
-          .sort((a,b) => (a.order ?? 999) - (b.order ?? 999));
+          .sort((a,b) => (Number(a.order) || 999) - (Number(b.order) || 999));
         if (list.length && window.__casaDoLancheSetProducts) {
           window.__casaDoLancheSetProducts(list);
         }
       }, (err) => {
-        console.warn("Cardápio: reconectando produtos.", err && err.code);
         if (unsubProducts) { try { unsubProducts(); } catch(e) {} unsubProducts = null; }
-        if (!productsRetry)
-          productsRetry = setTimeout(() => { productsRetry = null; subscribeProducts(); }, 3000);
+        if (err && err.code === "permission-denied") {
+          // Listagem negada: sem retry infinito — leitura doc a doc.
+          productsListDenied = true;
+          console.warn("Cardápio: listagem negada; lendo produtos por ID.");
+          subscribeKnownDocs();
+          if (!productsListRetry)
+            productsListRetry = setTimeout(() => {
+              productsListRetry = null; productsListDenied = false;
+              subscribeProducts();
+            }, 5 * 60 * 1000);
+          return;
+        }
+        console.warn("Cardápio: reconectando produtos.", err && err.code);
+        if (!productsRetry) {
+          productsRetry = setTimeout(() => {
+            productsRetry = null; subscribeProducts();
+          }, Math.min(productsBackoffMs, 60000));
+          productsBackoffMs = Math.min(productsBackoffMs * 2, 60000);
+        }
       });
+    };
+    // Releitura pontual (ex.: servidor disse loja fechada/pausada): busca a
+    // config direto (get) e, se a listagem estava negada, garante os docs.
+    window.__casaDoLancheRefreshMenu = () => {
+      getDoc(doc(db, "cardapio_produtos", "config-loja")).then((snap) => {
+        if (snap.exists() && window.__casaDoLancheApplyConfig)
+          window.__casaDoLancheApplyConfig(snap.data());
+      }).catch(() => {});
+      if (productsListDenied) subscribeKnownDocs();
+      else subscribeProducts();
     };
     subscribeProducts();
     // Pedidos: cria na coleção "pedidos" e acompanha o status em tempo real.
@@ -3191,17 +3547,24 @@
     // mesmo tempo atualizam lista, badge e detalhe em tempo real.
     const orderUnsubs = {};
     const orderRetries = {};
+    const orderBackoff = {};
     const watchOne = (id) => {
       if (!id || orderUnsubs[id]) return;
       orderUnsubs[id] = onSnapshot(doc(db, "pedidos", id), {includeMetadataChanges: true}, (snap) => {
+        orderBackoff[id] = 3000;
         if (snap.exists() && window.__casaDoLancheOrderUpdate) {
           window.__casaDoLancheOrderUpdate({id: snap.id, ...snap.data()});
         }
       }, (err) => {
         console.warn("Pedido: reconectando acompanhamento.", err && err.code);
         if (orderUnsubs[id]) { try { orderUnsubs[id](); } catch(e) {} delete orderUnsubs[id]; }
-        if (!orderRetries[id])
-          orderRetries[id] = setTimeout(() => { delete orderRetries[id]; watchOne(id); }, 3000);
+        if (!orderRetries[id]) {
+          // permission-denied não se resolve em 3s: espera longa.
+          const espera = (err && err.code === "permission-denied")
+            ? 5 * 60 * 1000 : Math.min(orderBackoff[id] || 3000, 60000);
+          orderBackoff[id] = Math.min((orderBackoff[id] || 3000) * 2, 60000);
+          orderRetries[id] = setTimeout(() => { delete orderRetries[id]; watchOne(id); }, espera);
+        }
       });
     };
     window.__casaDoLancheWatchOrders = (ids) => {
@@ -3299,8 +3662,8 @@
           chatErros[id] = err && err.code;
           if (chatUnsubs[id]) { try { chatUnsubs[id](); } catch (e) {} delete chatUnsubs[id]; }
           if (chatOpenId === id) renderChatMsgs();
-          if (err.code !== "permission-denied")
-            setTimeout(() => window.__casaDoLancheChatSync(), 3000);
+          if (!err || err.code !== "permission-denied")
+            setTimeout(() => window.__casaDoLancheChatSync(), 10000);
         });
       });
     };
@@ -3318,8 +3681,9 @@
           `Pergunte sobre o seu pedido por aqui.</div>`;
       } else {
         box.innerHTML = msgs.map((m) => {
-          const hora = m.criadoEmMs
-            ? new Date(m.criadoEmMs).toLocaleTimeString("pt-BR", {hour: "2-digit", minute: "2-digit"})
+          const ms = Number(m.criadoEmMs);
+          const hora = (isFinite(ms) && ms > 0)
+            ? new Date(ms).toLocaleTimeString("pt-BR", {hour: "2-digit", minute: "2-digit"})
             : "";
           return `<div class="chat-msg${m.autor === "cliente" ? " mine" : ""}">` +
             `<span class="who">${chatEsc(m.autor === "cliente" ? "Você" : (m.nome || rotulo[m.autor] || "Mensagem"))}</span>` +
@@ -3466,6 +3830,17 @@
       return 0;
     }
     function mostrar(nova, download){
+      // versoes.json é dado externo: versão só dígitos/pontos e download
+      // só .apk do próprio site (nada de javascript:/outro domínio).
+      if (!/^[0-9]+(\.[0-9]+){0,3}$/.test(nova)) return;
+      var destino = null;
+      try {
+        var u = new URL(download, location.href);
+        if (u.origin === location.origin && /\.apk$/i.test(u.pathname))
+          destino = u.pathname;
+      } catch(e) {}
+      if (!destino) return;
+      download = destino;
       var chave = "casaAtualizacaoDispensada_cliente" + "_" + nova;
       try {
         var quando = parseInt(localStorage.getItem(chave) || "0", 10);
@@ -3476,7 +3851,14 @@
       faixa.style.cssText = "position:fixed;left:12px;right:12px;bottom:calc(88px + env(safe-area-inset-bottom,0px));z-index:300;background:#1c1c1c;color:#fff;border-radius:16px;padding:12px 14px;display:flex;align-items:center;gap:10px;box-shadow:0 8px 24px rgba(0,0,0,.35);font-family:inherit";
       var texto = document.createElement("div");
       texto.style.cssText = "flex:1;font-size:.92rem;line-height:1.3";
-      texto.innerHTML = "<strong>Nova versão disponível</strong><br><span style=\"opacity:.8\">v" + nova + " · você está na v" + instalada + "</span>";
+      var titulo = document.createElement("strong");
+      titulo.textContent = "Nova versão disponível";
+      var detalhe = document.createElement("span");
+      detalhe.style.opacity = ".8";
+      detalhe.textContent = "v" + nova + " · você está na v" + instalada;
+      texto.appendChild(titulo);
+      texto.appendChild(document.createElement("br"));
+      texto.appendChild(detalhe);
       var btn = document.createElement("a");
       btn.href = download;
       btn.setAttribute("download", "");

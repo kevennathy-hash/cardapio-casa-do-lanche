@@ -349,6 +349,19 @@ Se o pagamento cair atrasado depois do cancelamento, o pedido é resgatado
 "Pago no Pix ✅ — não receber nada". O cliente informa um e-mail no Pix
 (exigência do Mercado Pago para o comprovante).
 
+**Comprovante Pix no pedido:** quando o pagamento confirma, o Worker grava
+no documento do pedido os dados vindos da API do Mercado Pago —
+`pixValorPagoCentavos` (valor pago), `pixConfirmadoEm` (data/hora da
+confirmação), `pixPagamentoId` (ID do pagamento/order), `pixPagadorNome`
+(nome do pagador, quando a API fornece) e `pixMetodo: "pix"`. O Admin
+mostra o bloco **"💠 Comprovante Pix"** no card do pedido (valor, hora,
+pagador, método e ID), o entregador vê um resumo curto (valor + hora,
+mantendo "não receber nada") e o cliente vê "Pagamento confirmado ✅" com
+valor/hora no detalhe do pedido. Pedido Pix antigo, pago antes desses
+campos existirem, exibe o comprovante com o que tiver (total/`pagoEm`/
+`pagamentoId`) e é completado na próxima sincronização com o Mercado Pago,
+sem push novo.
+
 Endpoints do Worker: `GET /pix/config` (a tela só habilita o Pix se os
 segredos estiverem cadastrados; sem eles, "Pix em breve" e o dinheiro segue
 normal), `POST /pix/criar`, `POST /pix/status` (botão "Já paguei" + polling)

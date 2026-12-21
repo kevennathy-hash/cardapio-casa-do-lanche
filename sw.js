@@ -1,7 +1,10 @@
 // Service worker do cardápio Casa do Lanche.
 // HTML: network-first (sempre busca a versão nova; cache só como reserva offline).
 // Ícones/manifest: cache-first.
-const CACHE = "casa-do-lanche-v21";
+// NUNCA cachear: /pix/* (QR/status/config), /notify, /pedido/* e
+// /versoes.json — resposta velha de Pix/pedido no aparelho é risco e
+// congela estado (ex.: Pix "em breve" ou QR expirado).
+const CACHE = "casa-do-lanche-v23";
 const CORE = ["/", "/index.html", "/admin.html", "/entregador.html", "/manifest.webmanifest", "/icon.svg"];
 
 self.addEventListener("install", (event) => {
@@ -20,20 +23,27 @@ self.addEventListener("activate", (event) => {
 
 self.addEventListener("fetch", (event) => {
   const req = event.request;
-  if (req.method !== "GET") return;
+  if (req.method !== "GET") return; // POST (/notify, /pix/criar...): rede direto
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return; // Firebase/fontes: direto da rede
-  if (url.pathname === "/versoes.json") return; // aviso de atualização: sempre da rede, nunca do cache
+  // Rotas dinâmicas/sensíveis: sempre rede, nunca cache (nem leitura).
+  if (url.pathname === "/versoes.json" ||
+      url.pathname === "/notify" ||
+      url.pathname === "/pix" || url.pathname.startsWith("/pix/") ||
+      url.pathname === "/pedido" || url.pathname.startsWith("/pedido/") ||
+      url.pathname.endsWith(".apk")) return;
 
   const isHtml = req.mode === "navigate" ||
     url.pathname === "/" || url.pathname.endsWith(".html");
   if (isHtml) {
     // Network-first: cardápio atualizado sempre que houver internet.
-    // Network-first com teto de 1,2s: rede lenta não segura a abertura do app;
+    // Network-first com teto de 2,5s: rede lenta não segura a abertura do app;
     // se estourar, usa a cópia em cache e a rede atualiza para a próxima abertura.
     const network = fetch(req).then((res) => {
-      const copy = res.clone();
-      caches.open(CACHE).then((cache) => cache.put(req, copy));
+      if (res.ok) {
+        const copy = res.clone();
+        caches.open(CACHE).then((cache) => cache.put(req, copy));
+      }
       return res;
     });
     event.respondWith(
@@ -45,12 +55,15 @@ self.addEventListener("fetch", (event) => {
     );
     return;
   }
-  // Demais arquivos do próprio site (ícones, manifest): cache-first.
+  // Demais arquivos do próprio site (ícones, manifest): cache-first,
+  // guardando só resposta boa (erro não vira "arquivo" permanente).
   event.respondWith(
     caches.match(req).then((hit) =>
       hit || fetch(req).then((res) => {
-        const copy = res.clone();
-        caches.open(CACHE).then((cache) => cache.put(req, copy));
+        if (res.ok) {
+          const copy = res.clone();
+          caches.open(CACHE).then((cache) => cache.put(req, copy));
+        }
         return res;
       })
     )
