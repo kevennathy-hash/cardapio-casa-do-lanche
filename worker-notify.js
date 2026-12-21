@@ -1845,7 +1845,8 @@ async function handleNotify(request, env) {
     const primeiro = envios[0] || { erro: "onesignal_indisponivel" };
     const status = primeiro.erro === "push_nao_configurado" ? 503 : 502;
     return jsonResponse(
-      { ok: false, erro: primeiro.erro, ...(primeiro.status ? { status: primeiro.status } : {}) },
+      { ok: false, erro: primeiro.erro, ...(primeiro.status ? { status: primeiro.status } : {}),
+        ...(primeiro.detalhe ? { detalhe: primeiro.detalhe } : {}) },
       status
     );
   }
