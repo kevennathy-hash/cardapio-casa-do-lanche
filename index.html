@@ -737,7 +737,84 @@
   .oc-chat-badge{display:inline-grid;place-items:center;min-width:24px;height:24px;
     padding:0 7px;border-radius:999px;background:#d92d20;color:#fff;
     font-size:.82rem;font-weight:900;margin-left:8px;vertical-align:middle}
-</style>
+
+  /* ---------- Auditoria visual 21/12: proporções em telas estreitas/baixas ---------- */
+  html,body{overflow-x:clip}
+  .wrap{padding-left:max(18px,env(safe-area-inset-left,0px));padding-right:max(18px,env(safe-area-inset-right,0px))}
+  .hero .content{padding-top:calc(22px + env(safe-area-inset-top,0px))}
+  .catnav{top:env(safe-area-inset-top,0px)}
+  section.cat{scroll-margin-top:calc(76px + env(safe-area-inset-top,0px))}
+  .item h3,.item .desc,.line .name,.order-card .oc-num,.greeting b,
+  .sum-line>div,.order-addr>div,.chat-head b,.chat-head span{overflow-wrap:anywhere}
+  .chat-head span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .chat-sheet{max-height:100dvh}
+  .pix-screen{padding-top:calc(18px + env(safe-area-inset-top,0px));
+    padding-left:max(16px,env(safe-area-inset-left,0px));
+    padding-right:max(16px,env(safe-area-inset-right,0px))}
+  .myorder .acts a,.myorder .acts button{flex:1 1 160px;justify-content:center}
+  .tabbar{padding-left:max(6px,env(safe-area-inset-left,0px));
+    padding-right:max(6px,env(safe-area-inset-right,0px))}
+  @media(max-width:480px){
+    .hero img.logo{width:min(260px,76vw)}
+    body:not([data-tab="inicio"]) .hero img.logo{width:min(190px,56vw)}
+    .info .card{padding:13px 15px}
+    .info .ico{width:40px;height:40px}
+    .pix-logo{width:min(190px,56vw)}
+    .pix-summary{gap:12px;padding:15px 16px}
+    .pix-summary .ric{width:44px;height:44px;font-size:1.2rem}
+    .pix-summary .rnum{font-size:1.08rem;white-space:nowrap}
+    .pix-summary .rtot{padding-left:12px}
+    .pix-summary .rtot .val{font-size:1.32rem}
+    .pix-copy-btn{padding:0 14px}
+    .order-card{gap:10px;padding:14px}
+    .order-card .oc-ico{width:44px;height:44px;font-size:1.15rem}
+    .order-card .oc-pay{padding:10px 11px;font-size:.92rem}
+    .order-card .oc-chev{display:none}
+    .timeline,.order-summary{padding:18px 16px}
+    .step{gap:12px}
+    .step .dot2{width:46px;height:46px;font-size:1.15rem}
+    .step.now .dot2{width:54px;height:54px;font-size:1.45rem}
+    .step::before{left:21px;top:50px}
+    .step.now::before{left:25px;top:60px}
+    .greeting{padding:18px;gap:13px}
+    .greeting .avatar{width:58px;height:58px;font-size:1.6rem}
+    .greeting b{font-size:1.32rem}
+    .profile form{padding:18px}
+    .welcome .w-badge{gap:7px;padding:9px 10px}
+    .welcome .w-badge .wic{width:32px;height:32px;font-size:.92rem}
+    .welcome .w-badge b{font-size:.84rem}
+    .welcome .w-badge span{font-size:.76rem}
+  }
+  @media(max-width:400px){
+    .tab-btn{font-size:.67rem;min-height:58px;padding:6px 1px 5px}
+    .tab-btn .ico{width:42px;height:31px;font-size:1.2rem}
+    .items{gap:10px}
+    .item .thumb img{height:112px}
+    .item .body{padding:11px}
+    .item h3{font-size:1rem}
+    .item .desc{font-size:.84rem}
+    .item .foot{flex-direction:column;align-items:stretch;gap:8px}
+    .item .foot .price{text-align:left}
+    .item .foot .add,.item .foot .stepper{width:100%;justify-content:center}
+    .fav-btn{width:40px;height:40px;top:8px;right:8px}
+    .line{gap:10px;padding:12px}
+    .line .thumb2{width:62px;height:62px}
+    .line .stepper button{width:34px;height:34px}
+    .seg .opt{padding:13px 6px;font-size:.96rem}
+    .seg .opt small{font-size:.76rem}
+    .finish{font-size:1.05rem;min-height:60px;padding:14px 10px}
+    .pix-summary .ric{display:none}
+    .pix-qr-card{padding:18px 14px 14px}
+    .pix-qr-card img{width:min(250px,76vw)}
+    .searchbar{padding-left:14px}
+    .searchbar .clear{padding:10px 12px}
+  }
+  @media(max-height:700px){
+    .pix-logo{width:min(160px,48vw)}
+    .pix-wrap h2{font-size:1.9rem}
+    .chat-sheet{height:min(92dvh,740px)}
+  }
+  </style>
 </head>
 <body data-tab="boasvindas">
 

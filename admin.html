@@ -286,7 +286,55 @@
     background:linear-gradient(180deg,#ffd21f,#ffc400);font-weight:900;cursor:pointer}
   .chat-form button:disabled{opacity:.55}
   .chat-note{padding:12px 16px;text-align:center;font-weight:800;color:#8a5a00;background:#fff3cf}
-</style>
+
+  /* ---------- Auditoria visual 21/12: proporções em telas estreitas/baixas ---------- */
+  html,body{overflow-x:clip}
+  header{padding-top:calc(22px + env(safe-area-inset-top,0px));
+    padding-left:max(18px,env(safe-area-inset-left,0px));
+    padding-right:max(18px,env(safe-area-inset-right,0px))}
+  .wrap{padding-left:max(18px,env(safe-area-inset-left,0px));padding-right:max(18px,env(safe-area-inset-right,0px))}
+  .bottom-nav{padding-left:max(10px,env(safe-area-inset-left,0px));
+    padding-right:max(10px,env(safe-area-inset-right,0px))}
+  .row>*{min-width:0}
+  input,textarea,select{min-width:0}
+  code{overflow-wrap:anywhere}
+  .topbar{flex-wrap:wrap}
+  .topbar .conn{flex:1 1 auto;min-width:0;overflow-wrap:anywhere}
+  #logoutBtn{flex:none}
+  .order-customer>div,.prod-summary .grow,.chat-head .ct{min-width:0}
+  .cname,.pname,.order-meta,.chat-head b{overflow-wrap:anywhere}
+  .chat-head span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .chat-sheet{max-height:100dvh}
+  .actions button{flex:1 1 140px}
+  .actions .hint{flex:1 1 180px;align-self:center}
+  @media(max-width:560px){
+    header{gap:13px;padding-bottom:2px}
+    header img.logo{width:min(132px,38vw)}
+    header h1{font-size:1.85rem}
+    header p{font-size:.9rem}
+    .card{padding:18px}
+    .order-card{padding:18px}
+    .chips button{padding:10px 16px;min-height:46px;font-size:.95rem}
+    .prod-summary{gap:13px}
+    .prod-summary img{width:84px;height:84px}
+    .prod-summary .pname{font-size:1.12rem}
+    #ordersCard>h2,#storeCard>h2{font-size:1.9rem}
+    .toolbar button{min-width:0}
+    .days label{padding:10px 14px;font-size:.95rem}
+    .order-customer .avatar{width:48px;height:48px;font-size:1.3rem}
+    .order-num{font-size:1.35rem}
+    .order-total .tv{font-size:1.4rem}
+  }
+  @media(max-width:400px){
+    .row{grid-template-columns:1fr}
+    .prod-summary img{width:72px;height:72px}
+    .bottom-nav button{font-size:.84rem;min-height:62px}
+    .bottom-nav button .tab-icon{width:56px;height:34px;font-size:1.3rem}
+    .tab-badge{right:calc(50% - 38px)}
+    .actions button{min-height:54px;font-size:1rem}
+  }
+  @media(max-height:700px){.chat-sheet{height:min(92dvh,740px)}}
+  </style>
 </head>
 <body>
 <header>
