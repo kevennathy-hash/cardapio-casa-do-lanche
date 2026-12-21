@@ -314,7 +314,7 @@ sistema segue normal.
 Cliente escolhe Dinheiro ou Pix na sacola. Dinheiro: fluxo de sempre, cai no
 Admin na hora. Pix: o pedido nasce `aguardando_pagamento` (**invisível** no
 Admin e no entregador, sem push de pedido novo), o Worker gera a cobrança no
-Mercado Pago (QR Code + copia e cola, tela igual ao modelo aprovado) e o
+Mercado Pago (Orders API, `POST /v1/orders`) (QR Code + copia e cola, tela igual ao modelo aprovado) e o
 cliente tem **15 minutos** para pagar. O Mercado Pago avisa o Worker
 (webhook), o Worker **confere o pagamento direto na API do Mercado Pago**
 (nunca confia só no aviso) e só então o pedido vira `aguardando` com selo
@@ -337,7 +337,7 @@ Firestore, nunca um valor vindo do navegador.
 1. Tenha uma conta no **Mercado Pago** com **chave Pix cadastrada** (sem
    chave Pix, a cobrança não gera).
 2. Acesse **Mercado Pago Developers → Suas integrações → Criar aplicação**
-   (nome: Casa do Lanche; solução: Checkout API / pagamentos online).
+   (nome: Casa do Lanche; solução: **Checkout Transparente**; tipo de API: **API de Orders** — a API de Payments está sendo descontinuada).
 3. Na aplicação, abra **Credenciais de produção** e copie o
    **Access Token** (começa com `APP_USR-`). Ele é secreto: não cole em
    código, no GitHub nem em chat.
@@ -353,7 +353,10 @@ Firestore, nunca um valor vindo do navegador.
 6. No **Mercado Pago Developers → sua aplicação → Webhooks** (Notificações),
    cadastre a URL de produção:
    `https://cardapio-casa-do-lanche.kevennathy.workers.dev/pix/webhook`
-   e marque o evento **Pagamentos** (`payment`). Salve.
+   e marque o evento **Order (Mercado Pago)** (tópico `orders`/`order` da
+   Orders API — não é o evento Pagamentos/`payment` da API antiga). Salve.
+   Na Orders API não existe `notification_url` por cobrança: o webhook é
+   esse cadastro único no painel.
 7. Confira a **regra do Firestore** atualizada (bloco `pedidos` acima):
    ela precisa aceitar a criação `aguardando_pagamento` + `pix`. Sem isso,
    o pedido Pix não grava.
@@ -362,8 +365,8 @@ Firestore, nunca um valor vindo do navegador.
    A taxa do Mercado Pago por Pix recebido é descontada pela plataforma
    conforme o plano da conta.
 
-> Observação: a cobrança no Mercado Pago é criada com expiração de 30 min
-> (mínimo que a API pode exigir), mas o prazo que vale no app é 15 min —
+> Observação: a order no Mercado Pago é criada com `expiration_time` de
+> 30 min (`PT30M`), mas o prazo que vale no app é 15 min —
 > passado isso o pedido é cancelado aqui; se o cliente pagar depois, o
 > pedido é resgatado e liberado normalmente.
 

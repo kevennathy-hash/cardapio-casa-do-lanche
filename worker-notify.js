@@ -207,19 +207,20 @@ const FIRESTORE_DATABASE_ID = "ai-studio-44c20e01-5845-4ebe-9b23-879498db07e2";
 const FIRESTORE_DOCUMENTS_URL =
   `https://firestore.googleapis.com/v1/projects/${FIRESTORE_PROJECT_ID}` +
   `/databases/${FIRESTORE_DATABASE_ID}/documents`;
+const MERCADO_PAGO_ORDERS_URL = "https://api.mercadopago.com/v1/orders";
+// Legado: cobranças criadas antes da migração (id numérico) ainda podem ser
+// consultadas; cobranças novas são sempre Orders (id ORD...).
 const MERCADO_PAGO_PAYMENTS_URL = "https://api.mercadopago.com/v1/payments";
-const PIX_NOTIFICATION_URL =
-  "https://cardapio-casa-do-lanche.kevennathy.workers.dev/pix/webhook";
 // Prazo que o APP impõe ao cliente: 15 min a partir da criação do pedido.
 const PIX_EXPIRACAO_APP_MS = 15 * 60 * 1000;
-// No Mercado Pago pedimos 30 min porque a API pode recusar date_of_expiration
-// menor que 30 min. Quem manda é o prazo de 15 min daqui: vencido ele, o
+// Na Orders API pedimos expiration_time de 30 min (PT30M) para dar margem
+// ao resgate de pagamento atrasado. Quem manda é o prazo de 15 min daqui: vencido ele, o
 // pedido é cancelado mesmo com a cobrança ainda aberta no MP (e se o cliente
 // pagar mesmo assim, o webhook/status resgata o pedido para "aguardando").
-const PIX_EXPIRACAO_MP_MS = 30 * 60 * 1000;
+const PIX_EXPIRACAO_MP = "PT30M";
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
-// ID de pagamento do Mercado Pago: numérico.
-const PAGAMENTO_ID_RE = /^[0-9]{1,20}$/;
+// ID da cobrança: ORD... na Orders API (numérico só em cobrança legada).
+const PAGAMENTO_ID_RE = /^(?:ORD[A-Za-z0-9]{10,60}|[0-9]{1,20})$/;
 
 // --- Firestore REST: parse/encode de valores -------------------------------
 
@@ -348,29 +349,45 @@ export function chaveIdempotenciaPix(pedidoId) {
   return `casa-do-lanche-pix-${pedidoId}`;
 }
 
-// Payload de criação do pagamento Pix no Mercado Pago.
-export function montarPayloadPixMercadoPago({ pedidoId, pedido, agoraMs = Date.now() }) {
+// Payload de criação da order Pix na Orders API (Checkout Transparente).
+// Sem notification_url: na Orders API o webhook é configurado uma vez no
+// painel da aplicação, evento "Order (Mercado Pago)".
+export function montarPayloadPixMercadoPago({ pedidoId, pedido }) {
   const numero = numeroValido(pedido && pedido.numero);
   const nome = typeof (pedido && pedido.nome) === "string" ? pedido.nome.trim() : "";
+  // total está em centavos; a Orders API quer string em reais com 2 casas.
+  const valor = (Math.round(pedido.total) / 100).toFixed(2);
   return {
-    // total está em centavos; o MP quer reais com 2 casas.
-    transaction_amount: Number((Math.round(pedido.total) / 100).toFixed(2)),
-    description: numero ? `Casa do Lanche #${numero}` : `Casa do Lanche pedido ${pedidoId}`,
-    payment_method_id: "pix",
+    type: "online",
     external_reference: pedidoId,
-    notification_url: PIX_NOTIFICATION_URL,
-    // 30 min no MP (mínimo aceito); o prazo real do cliente é 15 min aqui.
-    date_of_expiration: new Date(agoraMs + PIX_EXPIRACAO_MP_MS).toISOString(),
+    total_amount: valor,
+    description: numero ? `Casa do Lanche #${numero}` : `Casa do Lanche pedido ${pedidoId}`,
+    expiration_time: PIX_EXPIRACAO_MP,
     payer: {
       email: resolverEmailCliente(pedido),
       first_name: (nome.split(/\s+/)[0] || "Cliente").slice(0, 50),
+    },
+    transactions: {
+      payments: [
+        {
+          amount: valor,
+          payment_method: { id: "pix", type: "bank_transfer" },
+        },
+      ],
     },
   };
 }
 
 // QR Pix dentro da resposta do Mercado Pago (nulls quando ausente).
+// Orders API: transactions.payments[0].payment_method.{qr_code,...}.
+// Legado Payments API: point_of_interaction.transaction_data.
 export function extrairQrPix(pagamento) {
+  const transacao =
+    pagamento && pagamento.transactions && Array.isArray(pagamento.transactions.payments)
+      ? pagamento.transactions.payments[0]
+      : null;
   const dados =
+    (transacao && transacao.payment_method) ||
     (pagamento &&
       pagamento.point_of_interaction &&
       pagamento.point_of_interaction.transaction_data) ||
@@ -382,6 +399,39 @@ export function extrairQrPix(pagamento) {
         ? dados.qr_code_base64
         : null,
     ticketUrl: typeof dados.ticket_url === "string" && dados.ticket_url ? dados.ticket_url : null,
+  };
+}
+
+// Normaliza uma order da Orders API para o formato interno de "pagamento"
+// que decidirSincronizacaoPix já entende (status aprovado/pendente/etc.).
+export function normalizarOrderMercadoPago(order) {
+  const o = order && typeof order === "object" ? order : {};
+  const transacao =
+    o.transactions && Array.isArray(o.transactions.payments) ? o.transactions.payments[0] : null;
+  const statusOrder = typeof o.status === "string" ? o.status : "";
+  const detalhe = typeof o.status_detail === "string" ? o.status_detail : "";
+  let status = "pending";
+  if (statusOrder === "processed") status = "approved";
+  else if (statusOrder === "failed") status = "rejected";
+  else if (statusOrder === "canceled" || statusOrder === "cancelled" || detalhe === "expired")
+    status = "cancelled";
+  else if (statusOrder === "refunded" || detalhe === "refunded" || detalhe === "partially_refunded")
+    status = "refunded";
+  else if (["action_required", "processing", "created", "pending", "in_process"].includes(statusOrder))
+    status = "pending";
+  const valorBruto =
+    o.total_amount !== undefined && o.total_amount !== null
+      ? o.total_amount
+      : transacao && transacao.amount;
+  return {
+    ...o,
+    id: o.id,
+    status,
+    status_detail: detalhe,
+    payment_method_id:
+      (transacao && transacao.payment_method && transacao.payment_method.id) || "",
+    transaction_amount: Number(valorBruto),
+    external_reference: o.external_reference,
   };
 }
 
@@ -801,22 +851,26 @@ async function consultarPedidosAguardandoPagamento(env) {
 // --- Mercado Pago -------------------------------------------------------------
 
 async function consultarPagamentoMercadoPago(pagamentoId, env) {
+  const id = String(pagamentoId);
+  const ehOrder = id.startsWith("ORD");
   let resp;
   try {
-    resp = await fetch(`${MERCADO_PAGO_PAYMENTS_URL}/${encodeURIComponent(pagamentoId)}`, {
-      headers: { Authorization: `Bearer ${tokenMercadoPago(env)}` },
-    });
+    resp = await fetch(
+      `${ehOrder ? MERCADO_PAGO_ORDERS_URL : MERCADO_PAGO_PAYMENTS_URL}/${encodeURIComponent(id)}`,
+      { headers: { Authorization: `Bearer ${tokenMercadoPago(env)}` } }
+    );
   } catch {
     throw erroComCodigo("mercado_pago_indisponivel", 502);
   }
   if (!resp.ok) throw erroComCodigo("mercado_pago_indisponivel", 502);
-  return resp.json();
+  const dados = await resp.json();
+  return ehOrder ? normalizarOrderMercadoPago(dados) : dados;
 }
 
 async function criarPagamentoMercadoPago(payload, pedidoId, env) {
   let resp;
   try {
-    resp = await fetch(MERCADO_PAGO_PAYMENTS_URL, {
+    resp = await fetch(MERCADO_PAGO_ORDERS_URL, {
       method: "POST",
       headers: {
         "Content-Type": "application/json; charset=utf-8",
@@ -833,7 +887,7 @@ async function criarPagamentoMercadoPago(payload, pedidoId, env) {
     console.log(`pix: mercado pago recusou criacao (HTTP ${resp.status})`);
     throw erroComCodigo("mercado_pago_recusou", 502);
   }
-  return resp.json();
+  return normalizarOrderMercadoPago(await resp.json());
 }
 
 // Aplica a decisão de sincronização: grava no Firestore e dispara os pushes
@@ -1157,8 +1211,8 @@ async function handlePixWebhook(request, env) {
   const evento = extrairEventoWebhookPix(body, url.searchParams);
   const tipoPagamento =
     !evento.tipo ||
-    evento.tipo === "payment" ||
-    evento.tipo === "payments" ||
+    ["order", "orders", "payment", "payments"].includes(evento.tipo) ||
+    evento.acao.startsWith("order") ||
     evento.acao.startsWith("payment");
   if (!tipoPagamento)
     return jsonResponse({ ok: true, ignorado: true, motivo: "tipo_nao_pagamento" }, 200);
