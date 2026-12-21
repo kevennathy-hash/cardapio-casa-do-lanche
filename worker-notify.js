@@ -1571,7 +1571,11 @@ async function enviarPush(payload, env) {
     // isso é recusa, não sucesso.
     const erros = result && result.errors;
     if (!upstream.ok || (erros && (!Array.isArray(erros) || erros.length > 0)))
-      return { ok: false, erro: "onesignal_recusou", status: upstream.status };
+      // detalhe: texto do erro do OneSignal (sem segredo) para diagnosticar
+      // pelo /notify — ex.: "All included players are not subscribed"
+      // significa que nenhuma tag casou com aparelho inscrito.
+      return { ok: false, erro: "onesignal_recusou", status: upstream.status,
+        detalhe: JSON.stringify(erros || result || {}).slice(0, 300) };
     return { ok: true, recipients: result.recipients ?? null };
   };
   const primeira = await tentar(payload);
