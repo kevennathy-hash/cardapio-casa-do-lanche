@@ -538,6 +538,28 @@ function pushIdentify(email){
     }
   } catch(e) {}
 }
+
+// Escrita com confirmação: nunca falha em silêncio. Se o Firestore não
+// confirmar em 10s (conexão/already-exists), mostra erro com botão de
+// tentar de novo — a atualização otimista já refletiu na lista.
+function showRetryMsg(text, retryFn){
+  msg.textContent = text + " ";
+  const b = document.createElement("button");
+  b.type = "button"; b.textContent = "🔄 Tentar de novo";
+  b.style.cssText = "margin-left:8px;border:0;border-radius:10px;padding:9px 14px;" +
+    "font-weight:800;background:#a51212;color:#fff;cursor:pointer;min-height:40px";
+  b.addEventListener("click", () => { b.disabled = true; retryFn(); });
+  msg.appendChild(b);
+  msg.className = "msg err";
+  msg.scrollIntoView({behavior:"smooth", block:"center"});
+}
+function writeConfirmed(promise){
+  return Promise.race([promise, new Promise((_, reject) =>
+    setTimeout(() => reject(Object.assign(new Error("timeout"), {code:"sem-confirmacao"})), 10000))]);
+}
+const writeErrText = err => err && err.code === "permission-denied"
+  ? "sem permissão (confira as regras do Firestore)"
+  : "conexão instável (" + (err && err.code) + ")";
 function notifyPush(payload){
   try {
     fetch("/notify", {method:"POST",
@@ -1064,8 +1086,10 @@ async function changeOrderStatus(id, status){
     patch.motivoRecusa = motivo.trim();
     patch.recusadoEm = serverTimestamp();
   }
+  const before = orders.find(x => x.id === id);
+  if (before) { before.status = status; lastOrdersSig = ""; renderOrders(); }
   try {
-    await updateDoc(doc(db, "pedidos", id), patch);
+    await writeConfirmed(updateDoc(doc(db, "pedidos", id), patch));
     const o = orders.find(x => x.id === id);
     // Push: cliente acompanha o status; pedido pronto de entrega também
     // avisa o entregador (retirada não).
@@ -1078,7 +1102,8 @@ async function changeOrderStatus(id, status){
       (status === "pronto" && o?.tipo !== "retirada"
         ? " Já está disponível para o entregador." : ""));
   } catch (err) {
-    showMsg("Erro ao atualizar o pedido (" + err.code + "). Confira a regra da coleção pedidos.", false);
+    showRetryMsg("Não consegui confirmar a atualização do pedido: " + writeErrText(err) + ".",
+      () => changeOrderStatus(id, status));
   }
 }
 $("orderFilters").addEventListener("click", ev => {

@@ -363,6 +363,28 @@ function pushIdentify(email){
     }
   } catch(e) {}
 }
+
+// Escrita com confirmação: nunca falha em silêncio. Se o Firestore não
+// confirmar em 10s (conexão/already-exists), mostra erro com botão de
+// tentar de novo — a atualização otimista já refletiu na lista.
+function showRetryMsg(text, retryFn){
+  msg.textContent = text + " ";
+  const b = document.createElement("button");
+  b.type = "button"; b.textContent = "🔄 Tentar de novo";
+  b.style.cssText = "margin-left:8px;border:0;border-radius:10px;padding:9px 14px;" +
+    "font-weight:800;background:#a51212;color:#fff;cursor:pointer;min-height:40px";
+  b.addEventListener("click", () => { b.disabled = true; retryFn(); });
+  msg.appendChild(b);
+  msg.className = "msg err";
+  msg.scrollIntoView({behavior:"smooth", block:"center"});
+}
+function writeConfirmed(promise){
+  return Promise.race([promise, new Promise((_, reject) =>
+    setTimeout(() => reject(Object.assign(new Error("timeout"), {code:"sem-confirmacao"})), 10000))]);
+}
+const writeErrText = err => err && err.code === "permission-denied"
+  ? "sem permissão (confira as regras do Firestore)"
+  : "conexão instável (" + (err && err.code) + ")";
 function notifyPush(payload){
   try {
     fetch("/notify", {method:"POST",
@@ -583,15 +605,17 @@ function render(){
     b.addEventListener("click", () => deliverOrder(b.dataset.deliver)));
 }
 async function acceptOrder(id){
+  const before = orders.find(x => x.id === id);
+  if (before) { before.status = "saiu"; before.entregadorEmail = auth.currentUser?.email || ""; lastRenderSig = ""; render(); }
   try {
-    await updateDoc(doc(db, "pedidos", id), {
+    await writeConfirmed(updateDoc(doc(db, "pedidos", id), {
       status: "saiu",
       entregadorEmail: auth.currentUser?.email || "",
       saiuEm: serverTimestamp(),
       aceiteOrdem: Date.now(),
       atualizadoEm: serverTimestamp(),
       historico: arrayUnion({status:"saiu", em:Date.now(), por:auth.currentUser?.email || "entregador"})
-    });
+    }));
     const o = orders.find(x => x.id === id);
     notifyPush({evento:"status_cliente", pedidoId:id, numero:o?.numero || "",
                 status:"saiu", tipo:o?.tipo || "entrega"});
@@ -602,23 +626,27 @@ async function acceptOrder(id){
     void rotaBtn.offsetWidth;
     rotaBtn.classList.add("pulse");
   } catch (err) {
-    showMsg("Erro ao aceitar (" + err.code + "). Confira a regra da coleção pedidos.", false);
+    showRetryMsg("Não consegui confirmar o aceite do pedido: " + writeErrText(err) + ".",
+      () => acceptOrder(id));
   }
 }
 async function deliverOrder(id){
+  const before = orders.find(x => x.id === id);
+  if (before) { before.status = "entregue"; lastRenderSig = ""; render(); }
   try {
-    await updateDoc(doc(db, "pedidos", id), {
+    await writeConfirmed(updateDoc(doc(db, "pedidos", id), {
       status: "entregue",
       entregueEm: serverTimestamp(),
       atualizadoEm: serverTimestamp(),
       historico: arrayUnion({status:"entregue", em:Date.now(), por:auth.currentUser?.email || "entregador"})
-    });
+    }));
     const o = orders.find(x => x.id === id);
     notifyPush({evento:"status_cliente", pedidoId:id, numero:o?.numero || "",
                 status:"entregue", tipo:o?.tipo || "entrega"});
     showMsg("Pedido #" + (o?.numero || "") + " entregue! 🎉");
   } catch (err) {
-    showMsg("Erro ao marcar entregue (" + err.code + ").", false);
+    showRetryMsg("Não consegui confirmar a entrega: " + writeErrText(err) + ".",
+      () => deliverOrder(id));
   }
 }
 </script>
