@@ -24,6 +24,19 @@ const ONESIGNAL_URL = "https://api.onesignal.com/notifications";
 // para canal criado no painel do OneSignal (UUID) — mandar o id do app
 // nesse campo faz o OneSignal recusar o envio inteiro.
 const ANDROID_CHANNEL_ID = "casa_do_lanche_urgente";
+// Deep link: tocar na notificação leva à página correspondente. O destino
+// vai em data.destinoUrl e os APKs tratam o clique (OneSignal) abrindo a
+// WebView nessa URL; a página lê ?destino=&pedidoId= e navega para a
+// aba/pedido/chat certo. Sem campo "url" no payload (abriria o navegador).
+const SITE_URL = "https://cardapio-casa-do-lanche.kevennathy.workers.dev";
+export function destinoUrl(papel, evento, pedidoId) {
+  const chat = evento === "chat_mensagem";
+  const q = "?destino=" + (chat ? "chat" : papel === "cliente" ? "pedido"
+    : papel === "admin" ? "pedidos" : "entregas") +
+    (pedidoId ? "&pedidoId=" + encodeURIComponent(pedidoId) : "");
+  return SITE_URL + (papel === "admin" ? "/admin.html"
+    : papel === "entregador" ? "/entregador.html" : "/") + q;
+}
 const MAX_BODY_BYTES = 1024;
 
 const EVENTOS = new Set(["pedido_novo", "pedido_pronto", "status_cliente", "chat_mensagem"]);
@@ -99,6 +112,7 @@ export function montarAviso({ evento, pedidoId, numero, status, tipo, autor }) {
     return {
       tagKey: "papel",
       tagValue: "admin",
+      papelDestino: "admin",
       titulo: "Pedido novo",
       mensagem: numero ? `Pedido ${ref} chegou!` : "Um pedido novo chegou!",
     };
@@ -107,6 +121,7 @@ export function montarAviso({ evento, pedidoId, numero, status, tipo, autor }) {
     return {
       tagKey: "papel",
       tagValue: "entregador",
+      papelDestino: "entregador",
       titulo: "Pedido pronto para entrega",
       mensagem: numero ? `Pedido ${ref} está pronto para entrega.` : "Um pedido está pronto para entrega.",
     };
@@ -118,6 +133,7 @@ export function montarAviso({ evento, pedidoId, numero, status, tipo, autor }) {
     return {
       tagKey: "pedido_id",
       tagValue: pedidoId,
+      papelDestino: "cliente",
       titulo: "Pagamento confirmado ✅",
       mensagem: comRef("Seu pedido{ref} foi pago no Pix e já caiu na loja."),
     };
@@ -131,9 +147,12 @@ export function montarAviso({ evento, pedidoId, numero, status, tipo, autor }) {
       ? `${quem} enviou uma mensagem no pedido ${ref}.`
       : `${quem} enviou uma mensagem sobre o pedido.`;
     const destinos = [];
-    if (autor !== "cliente") destinos.push({ tagKey: "pedido_id", tagValue: pedidoId });
-    if (autor !== "admin") destinos.push({ tagKey: "papel", tagValue: "admin" });
-    if (autor !== "entregador") destinos.push({ tagKey: "papel", tagValue: "entregador" });
+    if (autor !== "cliente")
+      destinos.push({ tagKey: "pedido_id", tagValue: pedidoId, papelDestino: "cliente" });
+    if (autor !== "admin")
+      destinos.push({ tagKey: "papel", tagValue: "admin", papelDestino: "admin" });
+    if (autor !== "entregador")
+      destinos.push({ tagKey: "papel", tagValue: "entregador", papelDestino: "entregador" });
     return destinos.map((d) => ({ ...d, titulo, mensagem }));
   }
   // status_cliente -> aparelho do cliente daquele pedido (tag pedido_id).
@@ -154,7 +173,8 @@ export function montarAviso({ evento, pedidoId, numero, status, tipo, autor }) {
     ],
   };
   const [titulo, mensagem] = textos[status];
-  return { tagKey: "pedido_id", tagValue: pedidoId, titulo, mensagem: comRef(mensagem) };
+  return { tagKey: "pedido_id", tagValue: pedidoId, papelDestino: "cliente",
+    titulo, mensagem: comRef(mensagem) };
 }
 
 // Payloads da API do OneSignal (filtro por tag): 1 para os eventos de
@@ -170,6 +190,7 @@ export function montarPayloads(dados) {
     contents: { en: aviso.mensagem, pt: aviso.mensagem },
     data: {
       evento: dados.evento,
+      destinoUrl: destinoUrl(aviso.papelDestino || "cliente", dados.evento, dados.pedidoId),
       pedidoId: dados.pedidoId,
       numero: dados.numero,
       ...(dados.status ? { status: dados.status } : {}),
@@ -1516,7 +1537,8 @@ export function montarPayloadHorario(tipo, config, agora) {
     filters: [{ field: "tag", key: "papel", relation: "=", value: "cliente" }],
     headings: { en: aviso.titulo, pt: aviso.titulo },
     contents: { en: aviso.mensagem, pt: aviso.mensagem },
-    data: { evento: "horario_loja", tipo },
+    data: { evento: "horario_loja", tipo,
+      destinoUrl: SITE_URL + "/?destino=inicio" },
   };
 }
 

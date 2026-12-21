@@ -756,7 +756,7 @@ function orderCard(o, opts = {}){
     ? `<a class="btn ghost" target="_blank" rel="noopener"
          href="https://www.google.com/maps/dir/?api=1&travelmode=driving&origin=${encodeURIComponent(STORE_ADDRESS)}&destination=${encodeURIComponent(mapsAddress(stop))}">📍 Maps</a>`
     : "";
-  return `<article class="card order-card ${opts.mine ? "mine" : ""}">
+  return `<article class="card order-card ${opts.mine ? "mine" : ""}" data-order-card="${o.id}">
     <div class="order-head">
       <span>${opts.letter ? `<span class="letter">${opts.letter}</span>` : ""}<span class="order-num">#${esc(o.numero || o.id.slice(0,6))}</span></span>
       <span>${badge}${hasGps(o) ? ' <span class="status-badge">📍 GPS</span>' : ""}</span>
@@ -880,6 +880,45 @@ async function deliverOrder(id){
       () => deliverOrder(id));
   }
 }
+
+/* ----- deep link do push: ?destino=entregas|chat&pedidoId= -----
+   Tocar na notificação abre o app já na aba/pedido/chat certo. O APK
+   chama window.__casaDeepLink(url) se o app já estiver aberto. Se os
+   pedidos ainda não carregaram (login/rede), tenta por alguns segundos. */
+function aplicarDestino(destino, pedidoId){
+  if (destino !== "entregas" && destino !== "chat") return;
+  showTab("entregas");
+  if (!pedidoId) return;
+  let tentativas = 0;
+  (function tentar(){
+    const existe = orders.some(o => o.id === pedidoId);
+    if (destino === "chat" && existe) { openChat(pedidoId); return; }
+    if (destino === "entregas" && existe) {
+      const card = document.querySelector('[data-order-card="' + pedidoId + '"]');
+      if (card) {
+        card.scrollIntoView({behavior: "smooth", block: "center"});
+        card.style.outline = "4px solid #fec200";
+        setTimeout(() => { card.style.outline = ""; }, 3000);
+        return;
+      }
+    }
+    if (++tentativas < 20) setTimeout(tentar, 500);
+    else if (destino === "chat") openChat(pedidoId);
+  })();
+}
+window.__casaDeepLink = (url) => {
+  try {
+    const u = new URL(url, location.href);
+    aplicarDestino(u.searchParams.get("destino"), u.searchParams.get("pedidoId"));
+  } catch(e) {}
+};
+try {
+  const paramsDestino = new URLSearchParams(location.search);
+  if (paramsDestino.get("destino")) {
+    aplicarDestino(paramsDestino.get("destino"), paramsDestino.get("pedidoId"));
+    history.replaceState(null, "", location.pathname);
+  }
+} catch(e) {}
 </script>
 <script>
   if ("serviceWorker" in navigator) {
