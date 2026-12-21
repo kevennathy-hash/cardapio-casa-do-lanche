@@ -774,7 +774,7 @@
 
             <div>
               <button type="submit" class="finish" id="finishBtn">
-                <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12.04 2C6.58 2 2.13 6.45 2.13 11.91c0 1.75.46 3.45 1.32 4.95L2 22l5.25-1.38a9.9 9.9 0 0 0 4.79 1.22h.01c5.46 0 9.9-4.45 9.9-9.91C21.95 6.45 17.5 2 12.04 2zm0 18.13h-.01a8.2 8.2 0 0 1-4.19-1.15l-.3-.18-3.12.82.83-3.04-.2-.31a8.2 8.2 0 0 1-1.26-4.38c0-4.54 3.7-8.24 8.25-8.24 4.54 0 8.24 3.7 8.24 8.24 0 4.55-3.7 8.24-8.24 8.24zm4.52-6.16c-.25-.13-1.47-.72-1.69-.81-.23-.08-.39-.12-.56.13-.16.24-.64.8-.78.97-.14.16-.29.18-.54.06-.25-.13-1.05-.39-1.99-1.23-.74-.66-1.23-1.47-1.38-1.72-.14-.25-.01-.38.11-.51.11-.11.25-.29.37-.43.12-.15.16-.25.25-.41.08-.17.04-.31-.02-.43-.06-.13-.56-1.35-.77-1.85-.2-.48-.41-.42-.56-.43h-.48c-.17 0-.43.06-.66.31-.22.25-.86.85-.86 2.07 0 1.22.89 2.4 1.01 2.56.12.17 1.75 2.67 4.23 3.74.59.26 1.05.41 1.41.52.6.19 1.13.16 1.56.1.48-.07 1.47-.6 1.67-1.18.21-.58.21-1.07.15-1.18-.06-.1-.23-.16-.48-.28z"/></svg>
+                <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3.4 20.4 21.85 12 3.4 3.6l-.01 6.53L14 12 3.39 13.87z"/></svg>
                 <span id="finishLabel">Enviar pedido</span>
               </button>
               <p class="finish-note" id="finishNote">Ao enviar, você acompanha o status do pedido aqui na página.</p>
@@ -1353,9 +1353,6 @@
       ". Faltam " + money(missing) + " em produtos para finalizar. " +
       "Ou escolha retirada no local, sem mínimo.";
     syncPaymentUI();
-    var finishSvg = $("finishBtn").querySelector("svg");
-    if(finishSvg) finishSvg.style.display =
-      selectedPagamento() === "pix" ? "none" : "";
     $("finishBtn").disabled = !state.open || belowMin ||
       (typeof sendingOrder !== "undefined" && sendingOrder);
     if(!(typeof sendingOrder !== "undefined" && sendingOrder))
@@ -1879,14 +1876,45 @@
       order.longitude = d.gps.lng;
       if(d.gps.acc != null) order.precisaoGps = d.gps.acc;
     }
-    if(!window.__casaDoLancheCreateOrder){
-      showOrderError(d);
-      return;
-    }
+    // Documento limpo p/ a regra do Firestore: tipos certos, sem undefined,
+    // nome dentro do limite da regra (80) e valores inteiros em centavos.
+    order.nome = String(order.nome || "").slice(0, 80);
+    order.endereco = String(order.endereco || "").slice(0, 300);
+    order.observacao = String(order.observacao || "").slice(0, 500);
+    order.subtotal = Math.round(Number(order.subtotal) || 0);
+    order.taxa = Math.round(Number(order.taxa) || 0);
+    order.total = Math.round(Number(order.total) || 0);
+    order.trocoPara = order.trocoPara == null ? null
+      : Math.round(Number(order.trocoPara) || 0);
+    order.itens = (order.itens || []).slice(0, 50).map(function(it){
+      return {id:String(it.id || ""), nome:String(it.nome || ""),
+              qtd:Math.max(1, Math.round(Number(it.qtd) || 1)),
+              preco:Math.round(Number(it.preco) || 0),
+              sabor:String(it.sabor || "")};
+    });
     sendingOrder = true;
     $("finishBtn").disabled = true;
     $("finishLabel").textContent = isPix ? "Gerando Pix…" : "Enviando pedido…";
-    window.__casaDoLancheCreateOrder(order).then(function(res){
+    // O módulo do Firebase carrega em segundo plano: espera ele ficar pronto
+    // (até 12s) em vez de falhar na hora; erro de conexão tenta 1x de novo.
+    var waitCreate = function(tries){
+      if(window.__casaDoLancheCreateOrder)
+        return window.__casaDoLancheCreateOrder(order);
+      if(tries <= 0){
+        var e = new Error("firebase_nao_carregou"); e.code = "firebase-nao-carregou";
+        throw e;
+      }
+      return new Promise(function(r){ setTimeout(r, 300); })
+        .then(function(){ return waitCreate(tries - 1); });
+    };
+    waitCreate(40).catch(function(err){
+      var code = err && err.code;
+      if(code === "already-exists" || code === "unavailable" ||
+         code === "deadline-exceeded" || code === "firebase-nao-carregou")
+        return new Promise(function(r){ setTimeout(r, 1500); })
+          .then(function(){ return waitCreate(20); });
+      throw err;
+    }).then(function(res){
       sendingOrder = false;
       saveLastOrder(res.id, res.numero);
       pushTagPedido(res.id);
@@ -1916,7 +1944,8 @@
     var el = $("orderError");
     el.innerHTML = "Não consegui enviar o pedido pelo sistema agora. " +
       "Toque em <b>“Prefiro pedir pelo WhatsApp”</b> abaixo para enviar do jeito de antes — " +
-      "seu pedido não se perde.";
+      "seu pedido não se perde." +
+      (err && err.code ? " <small>(código: " + err.code + ")</small>" : "");
     el.classList.remove("hidden");
     el.scrollIntoView({behavior:"smooth", block:"center"});
     console.warn("Pedido: falha ao gravar no Firestore.", err && err.code);
