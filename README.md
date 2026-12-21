@@ -175,6 +175,37 @@ funciona normal. Para ligar:
 4. Pronto: os próximos pedidos/mudanças de status já disparam push.
    Não cole essa chave em código, no GitHub nem em chat.
 
+### Push automático por horário (abertura / quase fechando / fechamento)
+
+Além dos avisos de pedido, o Worker manda push para todos os clientes
+(tag `papel=cliente`) em três momentos, via **Cron Trigger** do
+Cloudflare (`[triggers]` no `wrangler.toml`, a cada 5 minutos):
+
+| momento | aviso |
+|---|---|
+| abertura (padrão 18:00) | “A Casa do Lanche está aberta! 🍔 Faça seu pedido.” |
+| 30 min antes de fechar (padrão 21:30) | “A Casa do Lanche está quase fechando! ⏰ Últimos pedidos até as 22:00.” |
+| fechamento (padrão 22:00) | “A Casa do Lanche fechou por hoje. 🌙 Obrigado e até a próxima! Voltamos …” |
+
+Quem decide é o Worker, a cada disparo do cron: ele lê a config real da
+loja no Firestore (`cardapio_produtos/config-loja`, leitura pública) e
+só envia se hoje for dia de trabalho, sem pausa ativa nem data pausada,
+respeitando abertura/fechamento configurados no Admin (mudou o horário
+no Admin, o push acompanha; o horário da mensagem de “quase fechando” e
+o próximo dia de abertura na de fechamento são dinâmicos). Os horários
+são os de Pirapemas-MA (America/Sao_Paulo, UTC-3).
+
+Sem duplicar: cada aviso só sai na janela de 5 minutos que começa no seu
+horário — um único disparo do cron cai nela por dia. Se um disparo
+atrasar além da janela, o aviso daquele dia é pulado (melhor pular do
+que avisar atrasado). Sem o segredo `ONESIGNAL_REST_KEY`, nada é enviado
+e o site funciona normal, igual ao `/notify`.
+
+> O cron entra no ar junto com o deploy conectado ao GitHub: ao subir o
+> `wrangler.toml` novo, o Cloudflare aplica os Cron Triggers no deploy.
+> Para conferir: Cloudflare → Workers & Pages → cardapio-casa-do-lanche
+> → Settings → Triggers (deve listar `*/5 * * * *`).
+
 ### Limite da proteção do `/notify`
 
 O endpoint não tem autenticação (as páginas do cliente não têm login):

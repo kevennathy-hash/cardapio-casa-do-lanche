@@ -9,3 +9,11 @@ compatibility_date = "2026-12-20"
 directory = "."
 binding = "ASSETS"
 run_worker_first = ["/notify"]
+
+# Push automático por horário para os clientes (abertura, 30 min antes de
+# fechar e fechamento). O cron roda a cada 5 min (UTC); quem decide se é
+# hora é o Worker, pelo relógio de São Paulo e pela config da loja no
+# Firestore (dias/horários/pausas editáveis no Admin). Cada aviso só sai na
+# janela de 5 min do seu horário, então não duplica.
+[triggers]
+crons = ["*/5 * * * *"]
