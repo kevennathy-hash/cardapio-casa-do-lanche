@@ -1032,7 +1032,10 @@ function renderOrders(){
   updateFilterCounts();
   if (osig === lastOrdersSig) return;
   lastOrdersSig = osig;
-  const list = orders.filter(orderVisible);
+  // Arrow obrigatória: orders.filter(orderVisible) passaria o ÍNDICE como
+  // segundo argumento (filter), e a lista filtraria por número em vez do
+  // filtro escolhido — contador mostrava 1 e a lista vinha vazia.
+  const list = orders.filter(o => orderVisible(o, orderFilter));
   $("ordersStatus").textContent = orders.length
     ? list.length + " pedido(s) nesta lista · " + orders.length + " no total (últimos 100 pedidos). " + ordersSync
     : "Nenhum pedido ainda. Quando um cliente enviar pelo cardápio, aparece aqui na hora.";
