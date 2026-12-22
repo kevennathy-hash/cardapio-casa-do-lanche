@@ -904,6 +904,7 @@
   </div>
   <section class="myorder" id="myOrder" aria-live="polite">
     <div class="myorder-head"><h2 id="myOrdersTitle">Meus pedidos</h2><span class="num hidden" id="myOrderNum"></span></div>
+    <button type="button" class="order-sync-warn hidden" id="notifOffWarn" role="status">🔕 As notificações do app estão desligadas — você não vai ser avisado quando o pedido ficar pronto. Toque aqui para ligar.</button>
     <div id="ordersList"></div>
     <div id="orderDetail" class="hidden">
     <button type="button" class="orders-back hidden" id="ordersBackBtn">← Meus pedidos</button>
@@ -1349,6 +1350,7 @@
       watchAllOrders();
       refreshOrdersNow(false);
       metas.slice().reverse().forEach(function(m){ pushTagPedido(m.id); });
+      if(window.__casaDoLanchePushRegistrar) window.__casaDoLanchePushRegistrar(true);
     } else if(name === "dados"){
       applyProfile();
       $("profileMsg").classList.remove("on");
@@ -2549,6 +2551,7 @@
         if(id && typeof window.AndroidPush !== "undefined" && window.AndroidPush &&
            typeof window.AndroidPush.setTag === "function"){
           window.AndroidPush.setTag("papel", "cliente");
+          window.AndroidPush.setTag("toque", "1");
           window.AndroidPush.setTag("pedido_id", String(id));
           // Tag por pedido: com vários pedidos em andamento, cada um recebe
           // seu push (a tag única pedido_id só apontava o mais recente).
@@ -2568,12 +2571,74 @@
     }
   }
   function notifyPush(payload){
-    try {
+    // Confere a resposta e repete em falha passageira (409/502/503/rede).
+    // Sucesso para na hora (sem duplicar; dedupe do Worker cobre o resto).
+    var esperas = [0, 2500, 6000];
+    var tentar = function(n){
       fetch("/notify", {method:"POST",
         headers:{"Content-Type":"application/json"},
-        body:JSON.stringify(payload), keepalive:true}).catch(function(){});
-    } catch(e) {}
+        body:JSON.stringify(payload), keepalive:true})
+      .then(function(res){
+        if(res.ok) return;
+        if((res.status === 409 || res.status === 502 || res.status === 503) &&
+           n + 1 < esperas.length)
+          setTimeout(function(){ tentar(n + 1); }, esperas[n + 1]);
+      })
+      .catch(function(){
+        if(n + 1 < esperas.length)
+          setTimeout(function(){ tentar(n + 1); }, esperas[n + 1]);
+      });
+    };
+    try { tentar(0); } catch(e) {}
   }
+  // Expõe p/ o script do chat (outro módulo) usar o mesmo retry.
+  window.__casaDoLancheNotifyPush = notifyPush;
+  /* Reforço de registro do push do cliente: papel/toque + tag de cada
+     pedido salvo, repetido 0s/3s/10s (addTag é assíncrono; fechar o app
+     logo após pedir perdia a tag e o push encontrava 0 aparelhos).
+     Chamado na abertura, ao voltar ao app, ao abrir Meus pedidos e na
+     criação do pedido (pushTagPedido). No navegador, sem ponte, não faz
+     nada e nunca trava a tela. */
+  var pushRegistroUltimo = 0;
+  function pushRegistrarCliente(forcar){
+    var agora = Date.now();
+    if(!forcar && agora - pushRegistroUltimo < 15000) return;
+    pushRegistroUltimo = agora;
+    var gravar = function(){
+      try {
+        if(typeof window.AndroidPush === "undefined" || !window.AndroidPush ||
+           typeof window.AndroidPush.setTag !== "function") return;
+        window.AndroidPush.setTag("papel", "cliente");
+        window.AndroidPush.setTag("toque", "1");
+        loadOrdersMeta().forEach(function(m){
+          if(m && m.id){
+            window.AndroidPush.setTag("pedido_id", String(m.id));
+            window.AndroidPush.setTag("pedido_" + String(m.id), "1");
+          }
+        });
+      } catch(e) {}
+      atualizarAvisoNotificacoes();
+    };
+    gravar();
+    setTimeout(gravar, 3000);
+    setTimeout(gravar, 10000);
+  }
+  window.__casaDoLanchePushRegistrar = pushRegistrarCliente;
+  /* Aviso quando as notificações do app estão desligadas (APK v1.11+
+     expõe notificacoesLigadas/abrirConfigNotificacoes na ponte).
+     Em APK antigo/navegador a ponte não tem os métodos: aviso oculto. */
+  function atualizarAvisoNotificacoes(){
+    var el = $("notifOffWarn");
+    if(!el) return;
+    var ligadas = null;
+    try {
+      if(typeof window.AndroidPush !== "undefined" && window.AndroidPush &&
+         typeof window.AndroidPush.notificacoesLigadas === "function")
+        ligadas = !!window.AndroidPush.notificacoesLigadas();
+    } catch(e) { ligadas = null; }
+    el.classList.toggle("hidden", ligadas !== false);
+  }
+  window.__casaDoLancheAtualizarAvisoNotif = atualizarAvisoNotificacoes;
   function saveLastOrder(id, numero, extra){
     // Novo pedido entra na lista (na frente) e vira o "último" legado.
     var fields = {numero:numero};
@@ -2595,6 +2660,20 @@
   function loadLastOrder(){
     try { return JSON.parse(window.localStorage.getItem(ORDER_KEY) || "null"); } catch(e) { return null; }
   }
+  $("notifOffWarn").addEventListener("click", function(){
+    try {
+      if(window.AndroidPush &&
+         typeof window.AndroidPush.abrirConfigNotificacoes === "function")
+        window.AndroidPush.abrirConfigNotificacoes();
+    } catch(e) {}
+  });
+  // Abertura: registra papel/toque/pedidos e confere permissão.
+  pushRegistrarCliente(true);
+  document.addEventListener("visibilitychange", function(){
+    if(!document.hidden) pushRegistrarCliente(false);
+  });
+  window.addEventListener("focus", function(){ pushRegistrarCliente(false); });
+  window.addEventListener("online", function(){ pushRegistrarCliente(true); });
   $("orderSyncWarn").addEventListener("click", function(){
     window.__casaDoLancheOrderSyncWarn("Atualizando o status…");
     refreshOrdersNow(true);
@@ -3850,11 +3929,9 @@
           criadoEm: serverTimestamp(), criadoEmMs: Date.now()
         });
         input.value = "";
-        fetch("/notify", {method: "POST",
-          headers: {"Content-Type": "application/json"},
-          body: JSON.stringify({evento: "chat_mensagem", pedidoId: chatOpenId,
-            numero: o.numero || "", autor: "cliente"}),
-          keepalive: true}).catch(() => {});
+        if(window.__casaDoLancheNotifyPush)
+          window.__casaDoLancheNotifyPush({evento: "chat_mensagem",
+            pedidoId: chatOpenId, numero: o.numero || "", autor: "cliente"});
       } catch (err) {
         const note = document.getElementById("chatNote");
         note.classList.remove("hidden");

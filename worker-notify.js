@@ -3024,26 +3024,38 @@ async function handleNotify(request, env) {
   // evento — URL do /notify na mão de estranho não vira push urgente falso
   // para a equipe. (Quem escreveu no chat não dá para provar sem login;
   // ali valem existência do pedido + limite por IP + dedupe de 10s.)
-  let registro;
-  try {
-    registro = await lerPedidoFirestore(dados.pedidoId, env);
-  } catch {
-    return jsonResponse({ ok: false, erro: "firestore_indisponivel" }, 502);
+  // Corrida de leitura: o Admin grava o status e avisa em seguida; se o
+  // Worker ler o Firestore antes de o novo status assentar, relê após
+  // breve espera (2x) antes de recusar — senão o push se perdia (409).
+  let pedido = null;
+  let statusConfere = false;
+  for (let tentativa = 0; tentativa < 3; tentativa++) {
+    if (tentativa > 0)
+      await new Promise((r) => setTimeout(r, tentativa * 900));
+    let registro;
+    try {
+      registro = await lerPedidoFirestore(dados.pedidoId, env);
+    } catch {
+      return jsonResponse({ ok: false, erro: "firestore_indisponivel" }, 502);
+    }
+    if (!registro)
+      return jsonResponse({ ok: false, erro: "pedido_nao_encontrado" }, 404);
+    pedido = registro.dados;
+    const criadoEmMs = criadoEmMsDoPedido(pedido);
+    statusConfere =
+      dados.evento === "pedido_novo"
+        ? pedido.status === "aguardando" &&
+          criadoEmMs !== null &&
+          Date.now() - criadoEmMs < 2 * 60 * 60 * 1000
+        : dados.evento === "pedido_pronto"
+          ? pedido.status === "pronto"
+          : dados.evento === "status_cliente"
+            ? pedido.status === dados.status
+            : pedido.status !== "aguardando_pagamento"; // chat_mensagem
+    if (statusConfere) break;
+    // chat_mensagem não depende de status novo assentando: não espera.
+    if (dados.evento === "chat_mensagem") break;
   }
-  if (!registro)
-    return jsonResponse({ ok: false, erro: "pedido_nao_encontrado" }, 404);
-  const pedido = registro.dados;
-  const criadoEmMs = criadoEmMsDoPedido(pedido);
-  const statusConfere =
-    dados.evento === "pedido_novo"
-      ? pedido.status === "aguardando" &&
-        criadoEmMs !== null &&
-        Date.now() - criadoEmMs < 2 * 60 * 60 * 1000
-      : dados.evento === "pedido_pronto"
-        ? pedido.status === "pronto"
-        : dados.evento === "status_cliente"
-          ? pedido.status === dados.status
-          : pedido.status !== "aguardando_pagamento"; // chat_mensagem
   if (!statusConfere)
     return jsonResponse({ ok: false, erro: "status_nao_confere" }, 409);
 
@@ -3066,7 +3078,16 @@ async function handleNotify(request, env) {
   const envios = [];
   for (const payload of montarPayloads(dadosEfetivos))
     envios.push(await enviarPush(payload, env));
-  if (!envios.some((e) => e.ok)) {
+  // OneSignal aceitou mas nenhum aparelho casou (recipients 0 em todos):
+  // é falha repetível (tag ainda sincronizando / inscrição morta), não
+  // sucesso — libera o dedupe para o retry do Admin/entregador/cliente.
+  const destinatarios = envios.reduce(
+    (soma, e) => soma + (e.ok && typeof e.recipients === "number" ? e.recipients : 0), 0);
+  const algumSemContagem = envios.some((e) => e.ok && typeof e.recipients !== "number");
+  console.log("notify:", dados.evento, "destinatarios:", destinatarios,
+    "envios:", JSON.stringify(envios.map((e) => ({
+      ok: !!e.ok, recipients: e.recipients ?? null, erro: e.erro || null }))));
+  if (!envios.some((e) => e.ok) || (destinatarios === 0 && !algumSemContagem)) {
     avisosRecentes.delete(chaveDedupe);
     const primeiro = envios[0] || {};
     // Sem contagem de aparelhos nem detalhe do OneSignal na resposta

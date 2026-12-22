@@ -4,7 +4,7 @@
 // NUNCA cachear: /pix/* (QR/status/config), /notify, /pedido/* e
 // /versoes.json — resposta velha de Pix/pedido no aparelho é risco e
 // congela estado (ex.: Pix "em breve" ou QR expirado).
-const CACHE = "casa-do-lanche-v25";
+const CACHE = "casa-do-lanche-v26";
 const CORE = ["/", "/index.html", "/admin.html", "/entregador.html", "/manifest.webmanifest", "/icon.svg"];
 
 self.addEventListener("install", (event) => {
