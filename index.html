@@ -517,6 +517,7 @@
   .myorder h2::after{content:"";display:block;width:72px;height:6px;border-radius:99px;background:var(--accent);margin-top:6px}
   .myorder .num{background:#ffe9a8;color:var(--ink);border-radius:16px;padding:10px 18px;
     font-size:1.15rem;font-weight:900;white-space:nowrap}
+  .order-sync-warn{display:block;width:100%;margin:8px 0;padding:10px 12px;border:1px solid #e5b800;background:#fff7d6;color:#6b5200;border-radius:12px;font:inherit;font-size:14px;text-align:left;cursor:pointer}
   .myorder .subtitle{color:var(--muted);margin:12px 0 18px;font-size:1rem}
   .myorder .subtitle b{color:var(--ink)}
   .timeline{background:#fff;border-radius:28px;box-shadow:var(--shadow);padding:24px 22px}
@@ -907,6 +908,7 @@
     <div id="orderDetail" class="hidden">
     <button type="button" class="orders-back hidden" id="ordersBackBtn">← Meus pedidos</button>
     <p class="subtitle" id="myOrderStatus">Acompanhe o status do seu pedido em tempo real.</p>
+    <button type="button" class="order-sync-warn hidden" id="orderSyncWarn" role="status"></button>
     <div class="pix-paid-banner hidden" id="pixPaidBanner" role="status">✅ Pagamento Pix confirmado! Seu pedido foi enviado para a loja.</div>
     <div class="pix-actions hidden" id="myOrderPixActions"></div>
     <div class="timeline"><div class="steps" id="myOrderSteps"></div></div>
@@ -1345,6 +1347,7 @@
       if(metas.length === 1) openOrderDetail(metas[0].id, false);
       else { orderView = "list"; renderOrdersList(); }
       watchAllOrders();
+      refreshOrdersNow(false);
       metas.slice().reverse().forEach(function(m){ pushTagPedido(m.id); });
     } else if(name === "dados"){
       applyProfile();
@@ -2215,6 +2218,35 @@
     else if(ids.length && window.__casaDoLancheWatchOrder)
       window.__casaDoLancheWatchOrder(ids[0]);
   }
+  /* Aviso visível quando a leitura do status falha (antes era silencioso:
+     a tela ficava congelada no status antigo sem o cliente saber). */
+  window.__casaDoLancheOrderSyncWarn = function(msg){
+    var el = $("orderSyncWarn");
+    if(!el) return;
+    if(msg){ el.textContent = msg; el.classList.remove("hidden"); }
+    else { el.textContent = ""; el.classList.add("hidden"); }
+  };
+  /* Releitura forçada dos pedidos salvos: usada ao voltar ao app/aba,
+     ao recuperar a internet e ao abrir Meus pedidos. O listener em tempo
+     real pode ficar suspenso/morto quando o WebView vai para segundo
+     plano (ex.: cliente troca para o Admin no mesmo aparelho, marca
+     "pronto" e volta) sem disparar erro — sem esta releitura a tela
+     mostra o status velho. */
+  var lastOrderRefreshAt = 0;
+  function refreshOrdersNow(force){
+    var now = Date.now();
+    if(!force && now - lastOrderRefreshAt < 3000) return;
+    lastOrderRefreshAt = now;
+    watchAllOrders();
+    if(window.__casaDoLancheRefreshOrders) window.__casaDoLancheRefreshOrders();
+  }
+  window.__casaDoLancheRefreshOrdersNow = refreshOrdersNow;
+  document.addEventListener("visibilitychange", function(){
+    if(!document.hidden) refreshOrdersNow(false);
+  });
+  window.addEventListener("pageshow", function(){ refreshOrdersNow(false); });
+  window.addEventListener("focus", function(){ refreshOrdersNow(false); });
+  window.addEventListener("online", function(){ refreshOrdersNow(true); });
   function shortStatus(o){
     var map = {
       aguardando_pagamento:"💠 Aguardando pagamento Pix",
@@ -2304,6 +2336,7 @@
     if(meta) renderMyOrder(mergedOrder(meta), true);
     renderOrdersList();
     watchAllOrders();
+    refreshOrdersNow(false);
     if(scroll !== false) window.scrollTo(0, 0);
   }
   document.addEventListener("click", function(e){
@@ -2562,6 +2595,10 @@
   function loadLastOrder(){
     try { return JSON.parse(window.localStorage.getItem(ORDER_KEY) || "null"); } catch(e) { return null; }
   }
+  $("orderSyncWarn").addEventListener("click", function(){
+    window.__casaDoLancheOrderSyncWarn("Atualizando o status…");
+    refreshOrdersNow(true);
+  });
   $("ordersBackBtn").addEventListener("click", function(){
     orderView = "list"; renderOrdersList(); window.scrollTo(0, 0);
   });
@@ -3394,7 +3431,7 @@
   // o cardápio embutido acima continua valendo (fallback).
   try {
     const { initializeApp, getApps } = await import("https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js");
-    const { initializeFirestore, getFirestore, collection, doc, addDoc, getDoc, onSnapshot, query, orderBy, limit, serverTimestamp, memoryLocalCache } = await import("https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js");
+    const { initializeFirestore, getFirestore, collection, doc, addDoc, getDoc, getDocFromServer, onSnapshot, query, orderBy, limit, serverTimestamp, memoryLocalCache } = await import("https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js");
     const firebaseConfig = {
       apiKey: "AIzaSyDOVyVu9YqyAEolhgUUAP7AypGFvhDKOBQ",
       authDomain: "gen-lang-client-0007053652.firebaseapp.com",
@@ -3548,16 +3585,31 @@
     const orderUnsubs = {};
     const orderRetries = {};
     const orderBackoff = {};
+    const orderLastStatus = {};
+    const ACTIVE = ["aguardando_pagamento","aguardando","aceito","pronto","saiu"];
+    const syncWarn = (msg) => {
+      if (window.__casaDoLancheOrderSyncWarn)
+        window.__casaDoLancheOrderSyncWarn(msg);
+    };
+    const applyOrderSnap = (snap) => {
+      if (snap.exists()) {
+        const data = {id: snap.id, ...snap.data()};
+        orderLastStatus[snap.id] = data.status || "";
+        syncWarn(null);
+        if (window.__casaDoLancheOrderUpdate)
+          window.__casaDoLancheOrderUpdate(data);
+      }
+    };
     const watchOne = (id) => {
       if (!id || orderUnsubs[id]) return;
       orderUnsubs[id] = onSnapshot(doc(db, "pedidos", id), {includeMetadataChanges: true}, (snap) => {
         orderBackoff[id] = 3000;
-        if (snap.exists() && window.__casaDoLancheOrderUpdate) {
-          window.__casaDoLancheOrderUpdate({id: snap.id, ...snap.data()});
-        }
+        applyOrderSnap(snap);
       }, (err) => {
         console.warn("Pedido: reconectando acompanhamento.", err && err.code);
         if (orderUnsubs[id]) { try { orderUnsubs[id](); } catch(e) {} delete orderUnsubs[id]; }
+        // Erro não pode ser silencioso: a tela avisaria status velho.
+        syncWarn("⚠️ Não consegui atualizar o status agora. Toque aqui para tentar de novo.");
         if (!orderRetries[id]) {
           // permission-denied não se resolve em 3s: espera longa.
           const espera = (err && err.code === "permission-denied")
@@ -3567,6 +3619,62 @@
         }
       });
     };
+    const savedOrderIds = () => {
+      try {
+        const list = JSON.parse(window.localStorage.getItem("casaDoLancheMeusPedidos") || "[]") || [];
+        let ids = list.map(m => m && m.id).filter(Boolean);
+        if (!ids.length) {
+          const last = JSON.parse(window.localStorage.getItem("casaDoLancheUltimoPedido") || "null");
+          if (last && last.id) ids = [last.id];
+        }
+        return ids.slice(0, 10);
+      } catch (e) { return []; }
+    };
+    /* Releitura direta no servidor + reinício dos listeners. Chamado ao
+       voltar ao app/aba, recuperar internet, abrir Meus pedidos e pelo
+       botão de aviso. Listener suspenso em segundo plano não avisa erro,
+       então não dá para confiar só nele. */
+    let refreshInFlight = false;
+    window.__casaDoLancheRefreshOrders = () => {
+      const ids = savedOrderIds();
+      if (!ids.length || refreshInFlight) return;
+      refreshInFlight = true;
+      // Reinicia listeners que possam ter morrido em segundo plano.
+      ids.forEach((id) => {
+        if (orderRetries[id]) { clearTimeout(orderRetries[id]); delete orderRetries[id]; }
+        if (orderUnsubs[id]) { try { orderUnsubs[id](); } catch(e) {} delete orderUnsubs[id]; }
+        watchOne(id);
+      });
+      let pending = ids.length, failed = 0;
+      const done = () => {
+        if (--pending > 0) return;
+        refreshInFlight = false;
+        if (failed >= ids.length)
+          syncWarn("⚠️ Sem conexão para atualizar o status. Toque aqui para tentar de novo.");
+      };
+      ids.forEach((id) => {
+        getDocFromServer(doc(db, "pedidos", id))
+          .then(applyOrderSnap)
+          .catch(() => { failed++; })
+          .then(done);
+      });
+      // Teto: rede travada não pode bloquear releituras futuras.
+      setTimeout(() => { refreshInFlight = false; }, 15000);
+    };
+    /* Rede de segurança: com pedido em andamento e página visível, relê o
+       servidor a cada 20s. Se o listener morrer sem erro, o status ainda
+       anda (ex.: aceito -> pronto) sem o cliente sair da tela. */
+    setInterval(() => {
+      if (document.hidden) return;
+      const ids = savedOrderIds().filter((id) =>
+        ACTIVE.includes(orderLastStatus[id] || "") ||
+        !(id in orderLastStatus));
+      if (!ids.length) return;
+      ids.forEach((id) => {
+        getDocFromServer(doc(db, "pedidos", id))
+          .then(applyOrderSnap).catch(() => {});
+      });
+    }, 20000);
     window.__casaDoLancheWatchOrders = (ids) => {
       const wanted = (ids || []).filter(Boolean).slice(0, 10);
       Object.keys(orderUnsubs).forEach((id) => {
