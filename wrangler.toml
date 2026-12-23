@@ -4,11 +4,13 @@ compatibility_date = "2026-12-20"
 
 # Site estático (páginas, manifest, sw.js e APKs da raiz) servido como
 # assets. O Worker entra antes nestas rotas:
-# - APIs: /notify (push), /pix/* (Pix Mercado Pago), /pedido/criar;
+# - APIs: /notify (push), /pix/* (Pix Mercado Pago), /pedido/criar,
+#   /auth/google/* (login Google do cliente no app nativo);
 # - páginas e arquivos do site, só para ganharem os headers de segurança
 #   (CSP, anti-iframe, nosniff...) ao passar pelo Worker;
-# - /worker-notify.js, /wrangler.toml e /README.md, que o Worker responde
-#   404 — código-fonte e README não são mais servidos pelo site.
+# - /worker-notify.js, /wrangler.toml, /README.md e
+#   /firestore-regras-clientes.txt, que o Worker responde 404 —
+#   código-fonte, README e regras não são servidos pelo site.
 # Os APKs NÃO estão na lista: download continua direto pelos assets.
 #
 # Segredos (cadastrar no Cloudflare, NUNCA neste arquivo nem no código):
@@ -18,6 +20,15 @@ compatibility_date = "2026-12-20"
 #   MERCADO_PAGO_WEBHOOK_SECRET    OPCIONAL: assinatura secreta do webhook
 #                                  (painel do Mercado Pago); se cadastrado,
 #                                  o webhook passa a exigir assinatura
+#   GOOGLE_CLIENT_SECRET           segredo OAuth do login Google do cliente
+#                                  (só no Cloudflare; sem ele /auth/google/*
+#                                  responde 503 login_google_nao_configurado)
+#
+# GOOGLE_CLIENT_ID abaixo é PÚBLICO (client ID web do OAuth, vai na URL do
+# Google) — pode ficar como var. O segredo correspondente NUNCA aqui.
+[vars]
+GOOGLE_CLIENT_ID = "630032462516-n7t2l001fm14tc4fjvgqiic9cfnbgmgc.apps.googleusercontent.com"
+
 [assets]
 directory = "."
 binding = "ASSETS"
@@ -28,6 +39,9 @@ run_worker_first = [
   "/pix/status",
   "/pix/config",
   "/pedido/criar",
+  "/auth/google/iniciar",
+  "/auth/google/callback",
+  "/auth/google/resultado",
   "/",
   "/index.html",
   "/admin.html",
@@ -39,6 +53,7 @@ run_worker_first = [
   "/worker-notify.js",
   "/wrangler.toml",
   "/README.md",
+  "/firestore-regras-clientes.txt",
 ]
 
 # Push automático por horário para os clientes (abertura, 30 min antes de

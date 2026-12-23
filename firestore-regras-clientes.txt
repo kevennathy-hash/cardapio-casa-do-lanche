@@ -1,0 +1,80 @@
+Casa do Lanche — regras do Firestore p/ login Google do cliente
+================================================================
+Banco: ai-studio-44c20e01-5845-4ebe-9b23-879498db07e2
+       (projeto gen-lang-client-0007053652)
+
+COMO USAR (manual, no Firebase Console — nada aqui é publicado sozinho):
+1. Firebase Console -> Firestore Database -> banco
+   ai-studio-44c20e01-5845-4ebe-9b23-879498db07e2 -> aba Rules.
+2. Cole os dois blocos abaixo DENTRO de
+   match /databases/{database}/documents { ... },
+   junto dos blocos que já existem (cardapio_produtos, pedidos...).
+   NÃO apague nem substitua as regras atuais.
+3. Clique em Publish.
+
+Admin identificado como nas regras atuais do README: pelo e-mail do
+login (topjogosc@gmail.com). Se o e-mail do Admin mudar, troque nos
+dois lugares marcados abaixo. O entregador NÃO lê clientes/{uid}
+(não precisa: telefone/endereço já vão no documento do pedido).
+
+----------------------------------------------------------------
+    // Cadastro do cliente logado com Google (site e app nativo).
+    // Dono lê/escreve só o próprio documento; Admin só lê (consultar
+    // telefone/endereço). Ninguém lista os clientes pela interface.
+    match /clientes/{uid} {
+      function dono() {
+        return request.auth != null && request.auth.uid == uid;
+      }
+      function admin() {
+        return request.auth != null
+          && request.auth.token.email == 'topjogosc@gmail.com';
+      }
+      function cadastroValido() {
+        let d = request.resource.data;
+        return d.keys().hasOnly(['nome', 'telefone', 'rua', 'numero',
+               'bairro', 'referencia', 'endereco', 'email', 'fotoUrl',
+               'completo', 'atualizadoEmMs'])
+          && (!('nome' in d) || (d.nome is string && d.nome.size() <= 80))
+          && (!('telefone' in d) || (d.telefone is string
+               && d.telefone.size() <= 20))
+          && (!('rua' in d) || (d.rua is string && d.rua.size() <= 120))
+          && (!('numero' in d) || (d.numero is string
+               && d.numero.size() <= 20))
+          && (!('bairro' in d) || (d.bairro is string
+               && d.bairro.size() <= 80))
+          && (!('referencia' in d) || (d.referencia is string
+               && d.referencia.size() <= 120))
+          && (!('endereco' in d) || (d.endereco is string
+               && d.endereco.size() <= 300))
+          && (!('email' in d) || (d.email is string
+               && d.email.size() <= 254))
+          // fotoUrl: URL do Google ou foto pequena em data URL (<= ~70 KB)
+          && (!('fotoUrl' in d) || (d.fotoUrl is string
+               && d.fotoUrl.size() <= 70000))
+          && (!('completo' in d) || d.completo is bool)
+          && (!('atualizadoEmMs' in d) || (d.atualizadoEmMs is int
+               && d.atualizadoEmMs <= request.time.toMillis() + 600000));
+      }
+      allow get: if dono() || admin();
+      allow list: if admin();
+      allow create, update: if dono() && cadastroValido();
+      allow delete: if dono();
+    }
+
+    // Sessão temporária do login Google do app nativo: o Worker grava e
+    // lê com a conta de serviço (que ignora as regras). Nenhum cliente,
+    // logado ou não, lê/escreve aqui — o id_token nunca fica exposto.
+    match /auth_sessoes/{id} {
+      allow read, write: if false;
+    }
+----------------------------------------------------------------
+
+Observações:
+- Pedidos com clienteUid/telefone NÃO pedem regra nova: quem cria o
+  pedido é o Worker (conta de serviço) e Admin/entregador já leem
+  pedidos pelas regras atuais.
+- Sem publicar estes blocos, o site/app não consegue ler/salvar
+  clientes/{uid} (permission-denied): o cliente continua pedindo sem
+  cadastro, mas o "Complete suas informações" não salva.
+- O bloco auth_sessoes é defesa em profundidade: mesmo sem ele, o
+  match /{document=**} de negação (se existir) já fecharia a coleção.

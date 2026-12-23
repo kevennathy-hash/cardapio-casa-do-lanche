@@ -603,6 +603,44 @@
   .privacy-note{background:#fff6da;border-radius:20px;padding:16px 18px;color:#6b5510;
     font-weight:600;line-height:1.45}
 
+  /* Login Google do cliente + completar cadastro (Meus dados/boas-vindas) */
+  .google-auth{background:#fff;border-radius:28px;box-shadow:var(--shadow);
+    padding:20px 22px;margin-bottom:16px}
+  .google-auth p{margin:0 0 14px;color:var(--muted);font-weight:600;line-height:1.45}
+  .google-btn{width:100%;display:flex;align-items:center;justify-content:center;gap:10px;
+    border:1.5px solid var(--line);border-radius:20px;background:#fff;color:var(--ink);
+    font-weight:800;font-size:1.02rem;padding:14px;min-height:56px;cursor:pointer;font:inherit}
+  .google-btn:active{transform:scale(.99)}
+  .google-btn:disabled{opacity:.6;cursor:wait}
+  .google-btn .g-mark{font-weight:900;font-size:1.25rem;color:#4285f4}
+  .google-user{display:flex;align-items:center;gap:14px}
+  .google-user img{width:56px;height:56px;border-radius:50%;object-fit:cover;flex:none;background:var(--chip)}
+  .google-user .gu-info{flex:1;min-width:0}
+  .google-user b{display:block;font-size:1.08rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .google-user span{color:var(--muted);font-weight:600;font-size:.92rem;
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}
+  .google-user .gu-acts{display:flex;flex-direction:column;gap:8px;flex:none}
+  .google-user .gu-acts button{border:1.5px solid var(--line);border-radius:999px;background:#fff;
+    color:var(--ink);font-weight:800;padding:9px 16px;min-height:42px;cursor:pointer;font:inherit}
+  .google-user .gu-acts button.sair{color:#b91c1c}
+  .google-msg{display:none;margin-top:12px;background:#fff6da;border:1px solid #f0d48a;
+    border-radius:14px;padding:11px 14px;font-weight:700;font-size:.93rem;line-height:1.4;color:#6b5510}
+  .google-msg.on{display:block}
+  .complete-form{background:#fff;border-radius:28px;box-shadow:var(--shadow);
+    padding:22px;margin-bottom:16px;display:grid;gap:15px}
+  .complete-form h3{margin:0;font-family:"Bricolage Grotesque",sans-serif;font-size:1.35rem}
+  .complete-form .hint3{margin:-8px 0 0;color:var(--muted);font-weight:600;line-height:1.45}
+  .complete-form .row2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  .profile .field input[type=tel]{width:100%;border:1.5px solid var(--line);border-radius:16px;
+    background:#fff;padding:14px 16px;font:inherit}
+  .complete-form .later{border:0;background:transparent;color:var(--muted);
+    font-weight:700;padding:8px;min-height:42px;cursor:pointer;font:inherit;text-decoration:underline}
+  .welcome .w-google{margin:9px 0 0;width:100%;border:1.5px solid var(--line);background:#fff;
+    flex:0 0 auto;border-radius:999px;cursor:pointer;font:inherit;font-weight:800;
+    padding:11px 20px;min-height:48px;color:var(--ink)}
+  .welcome .w-google .g-mark{font-weight:900;color:#4285f4}
+  .welcome .w-google:active{transform:scale(.98)}
+
   footer{border-top:0}
   .empty-results{background:#fff;border-radius:28px;box-shadow:var(--shadow)}
 
@@ -845,6 +883,7 @@
     <button type="button" class="w-active hidden" id="welcomeActive"></button>
     <button type="button" class="w-cta" data-goto="inicio">Ver cardápio →</button>
     <button type="button" class="w-orders" data-goto="pedido">🧾 Meus pedidos</button>
+    <button type="button" class="w-google" id="welcomeGoogleBtn"><span class="g-mark" aria-hidden="true">G</span> Entrar com Google</button>
     <p class="w-addr">📍 Rua Wilson Ribeiro, 181 · Centro · Pirapemas-MA</p>
     <p class="w-org">🍔 Org. <b>Fátima e Erivan</b></p>
   </div>
@@ -1039,8 +1078,59 @@
     <h2 id="profileTitle">Meus dados</h2>
   </div>
   <p class="hint2">Suas informações para entrega rápida. Salve nome e endereço para o pedido já vir preenchido.</p>
+  <div class="google-auth" id="googleAuthBox">
+    <div id="googleLoggedOut">
+      <p>Entre com sua conta Google para salvar nome, telefone e endereço
+        e pedir mais rápido da próxima vez. Sem login, o pedido continua normal.</p>
+      <button type="button" class="google-btn" id="googleLoginBtn">
+        <span class="g-mark" aria-hidden="true">G</span> Entrar com Google</button>
+    </div>
+    <div class="google-user hidden" id="googleUserBox">
+      <img id="googleUserPhoto" alt="" />
+      <div class="gu-info"><b id="googleUserName"></b><span id="googleUserEmail"></span></div>
+      <div class="gu-acts">
+        <button type="button" class="hidden" id="googleCompleteBtn">Completar cadastro</button>
+        <button type="button" class="sair" id="googleLogoutBtn">Sair</button>
+      </div>
+    </div>
+    <div class="google-msg" id="googleAuthMsg" role="status" aria-live="polite"></div>
+  </div>
   <div class="greeting"><span class="avatar" id="profileAvatar" aria-hidden="true">👤</span>
     <div><b id="profileGreeting">Olá!</b><span>Bom ter você aqui! 👋</span></div></div>
+  <form class="complete-form hidden" id="completeForm" novalidate>
+    <h3>Complete suas informações</h3>
+    <p class="hint3">Falta pouco! Confirme seu telefone e endereço para a
+      entrega ficar rápida. A foto é opcional, no campo logo abaixo.</p>
+    <div class="field">
+      <label for="compName">Seu nome</label>
+      <input type="text" id="compName" name="nome" autocomplete="name" placeholder="Como podemos te chamar?" />
+    </div>
+    <div class="field">
+      <label for="compPhone">Telefone / WhatsApp</label>
+      <input type="tel" id="compPhone" name="telefone" autocomplete="tel" inputmode="tel" placeholder="(98) 9 9999-9999" />
+    </div>
+    <div class="field">
+      <label for="compStreet">Rua</label>
+      <input type="text" id="compStreet" name="rua" autocomplete="address-line1" placeholder="Nome da rua" />
+    </div>
+    <div class="row2">
+      <div class="field">
+        <label for="compNumber">Número</label>
+        <input type="text" id="compNumber" name="numero" inputmode="numeric" placeholder="Nº" />
+      </div>
+      <div class="field">
+        <label for="compDistrict">Bairro</label>
+        <input type="text" id="compDistrict" name="bairro" autocomplete="address-line2" placeholder="Bairro" />
+      </div>
+    </div>
+    <div class="field">
+      <label for="compRef">Referência (opcional)</label>
+      <input type="text" id="compRef" name="referencia" placeholder="Perto de onde?" />
+    </div>
+    <div class="saved-msg" id="completeMsg" role="status" aria-live="polite"></div>
+    <button type="submit" class="save" id="completeSaveBtn">Salvar e continuar</button>
+    <button type="button" class="later" id="completeLaterBtn">Preencher depois</button>
+  </form>
   <form id="profileForm" novalidate>
     <div class="field">
       <label for="profName">Seu nome</label>
@@ -1064,8 +1154,9 @@
     <div class="saved-msg" id="profileMsg" role="status" aria-live="polite"></div>
     <button type="submit" class="save">Salvar meus dados</button>
     <button type="button" class="erase" id="profileErase">Apagar dados salvos</button>
-    <div class="privacy-note">🛡️ Nome, endereço e foto ficam salvos só neste aparelho.
-      A foto só é enviada junto do pedido, para a loja te identificar.</div>
+    <div class="privacy-note">🛡️ Sem login, nome, endereço e foto ficam salvos só neste
+      aparelho. Entrando com o Google, seu cadastro fica salvo na sua conta para
+      preencher o pedido. A foto só é enviada junto do pedido, para a loja te identificar.</div>
   </form>
 </section>
 
@@ -1933,32 +2024,60 @@
       return false;
     }).catch(function(){ return false; });
   }
+  // Cliente logado com Google (null = sem login; pedido segue normal).
+  // Quem preenche é o módulo Firebase (onAuthStateChanged + clientes/{uid});
+  // aqui ficam a tela, o perfil local e o payload do pedido.
+  var clienteGoogle = null; // {uid,nome,email,fotoUrl,telefone,completo}
+  var completarDispensadoUid = "";
+  try {
+    completarDispensadoUid =
+      window.sessionStorage.getItem("casaDoLancheCompletarDepois") || "";
+  } catch(e) {}
   function loadProfile(){
     try {
       var raw = window.localStorage.getItem(PROFILE_KEY);
       var data = raw ? JSON.parse(raw) : null;
       if(data && typeof data === "object")
         return { name: data.name || "", addr: data.addr || "",
-                 gps: validGps(data.gps), photo: validPhoto(data.photo) };
+                 gps: validGps(data.gps), photo: validPhoto(data.photo),
+                 telefone: typeof data.telefone === "string" ? data.telefone : "",
+                 clienteUid: typeof data.clienteUid === "string" ? data.clienteUid : "",
+                 email: typeof data.email === "string" ? data.email : "" };
     } catch(e) {}
-    return { name: "", addr: "", gps: null, photo: null };
+    return { name: "", addr: "", gps: null, photo: null,
+             telefone: "", clienteUid: "", email: "" };
   }
-  function storeProfile(name, addr, gps){
+  function storeProfile(name, addr, gps, extra){
     try {
-      if(!name && !addr && !gps && !profilePhoto)
+      // Telefone/uid/e-mail do cadastro Google acompanham o perfil local
+      // (pré-preenche checkout e o pedido logado), sem apagar o que já
+      // estava salvo quando quem chama não conhece esses campos.
+      var antes = loadProfile();
+      var tel = (extra && extra.telefone) ||
+        (clienteGoogle && clienteGoogle.telefone) || antes.telefone || "";
+      var uid = (extra && extra.clienteUid) ||
+        (clienteGoogle && clienteGoogle.uid) || antes.clienteUid || "";
+      var email = (extra && extra.email) ||
+        (clienteGoogle && clienteGoogle.email) || antes.email || "";
+      if(extra && extra.limparExtra){ tel = ""; uid = ""; email = ""; }
+      if(!name && !addr && !gps && !profilePhoto && !tel && !uid)
         window.localStorage.removeItem(PROFILE_KEY);
       else window.localStorage.setItem(PROFILE_KEY,
         JSON.stringify({ name: name, addr: addr, gps: validGps(gps),
-                         photo: profilePhoto }));
+                         photo: profilePhoto, telefone: tel,
+                         clienteUid: uid, email: email }));
     } catch(e) {}
   }
   function renderProfilePhoto(){
     var av = $("profileAvatar");
     if(av){
-      if(profilePhoto){
+      var foto = profilePhoto ||
+        (clienteGoogle && /^https:\/\//.test(clienteGoogle.fotoUrl || "")
+          ? clienteGoogle.fotoUrl : "");
+      if(foto){
         av.innerHTML = "";
         var img = document.createElement("img");
-        img.src = profilePhoto; img.alt = "";
+        img.src = foto; img.alt = "";
         av.appendChild(img);
       } else av.textContent = "👤";
     }
@@ -2069,6 +2188,8 @@
     profilePhoto = p.photo || null;
     renderProfilePhoto();
     renderGpsStatus();
+    // Logado: nome/foto do Google mandam na saudação (não volta p/ "Olá!").
+    if(typeof renderGoogleAuth === "function") renderGoogleAuth();
   }
   function openProfile(){ showTab("dados"); }
   function closeProfile(){ showTab("inicio"); }
@@ -2091,7 +2212,7 @@
     gpsLocation = null;
     profilePhoto = null;
     renderProfilePhoto();
-    storeProfile("", "", null);
+    storeProfile("", "", null, {limparExtra:true});
     renderGpsStatus();
     $("profName").value = ""; $("profAddr").value = "";
     var g3 = $("profileGreeting"); if(g3) g3.textContent = "Olá!";
@@ -2126,6 +2247,224 @@
     msg.classList.add("on");
   });
   applyProfile();
+
+  /* ----- login Google do cliente (tela; Firebase fica no módulo abaixo) ---
+     O módulo registra __casaDoLancheGoogleLogin/Logout/SalvarCliente e
+     chama __casaDoLancheDefinirClienteGoogle ao entrar/sair e
+     __casaDoLancheMostrarCompletarCadastro quando clientes/{uid} não existe
+     ou completo != true. Sem login nada muda: pedido, Pix, push e chat
+     seguem como sempre. */
+  function googleAuthMsg(texto){
+    var msg = $("googleAuthMsg");
+    if(!msg) return;
+    msg.textContent = texto || "";
+    msg.classList.toggle("on", !!texto);
+  }
+  function renderGoogleAuth(){
+    var logado = !!clienteGoogle;
+    $("googleLoggedOut").classList.toggle("hidden", logado);
+    $("googleUserBox").classList.toggle("hidden", !logado);
+    if(logado){
+      $("googleUserName").textContent = clienteGoogle.nome || "Cliente";
+      $("googleUserEmail").textContent = clienteGoogle.email || "";
+      var foto = $("googleUserPhoto");
+      if(/^https:\/\//.test(clienteGoogle.fotoUrl || "")){
+        foto.src = clienteGoogle.fotoUrl;
+        foto.classList.remove("hidden");
+      } else { foto.removeAttribute("src"); foto.classList.add("hidden"); }
+      $("googleCompleteBtn").classList.toggle("hidden", !!clienteGoogle.completo);
+      var g = $("profileGreeting");
+      if(g && clienteGoogle.nome)
+        g.textContent = "Olá, " + clienteGoogle.nome.split(" ")[0];
+    }
+    var wb = $("welcomeGoogleBtn");
+    if(wb){
+      wb.innerHTML = logado
+        ? "👤 Olá, " + esc((clienteGoogle.nome || "cliente").split(" ")[0]) +
+          " · Meus dados"
+        : "<span class=\"g-mark\" aria-hidden=\"true\">G</span> Entrar com Google";
+    }
+    renderProfilePhoto();
+  }
+  function prefillFromCliente(dados){
+    // Cadastro salvo (ou Google) pré-preenche perfil local + checkout, sem
+    // sobrescrever o que a pessoa já digitou nesta visita.
+    var nome = (dados && dados.nome) || "";
+    var endereco = (dados && dados.endereco) || "";
+    if(nome){
+      if(!$("custName").value) $("custName").value = nome;
+      $("profName").value = nome;
+    }
+    if(endereco){
+      if(!$("custAddr").value) $("custAddr").value = endereco;
+      $("profAddr").value = endereco;
+    }
+    if(clienteGoogle && clienteGoogle.email && !$("custEmail").value)
+      $("custEmail").value = clienteGoogle.email;
+    var p = loadProfile();
+    storeProfile(nome || p.name, endereco || p.addr, gpsLocation);
+  }
+  window.__casaDoLancheDefinirClienteGoogle = function(dados){
+    clienteGoogle = dados && dados.uid ? {
+      uid: String(dados.uid),
+      nome: dados.nome || "",
+      email: dados.email || "",
+      fotoUrl: dados.fotoUrl || "",
+      telefone: dados.telefone || "",
+      completo: dados.completo === true
+    } : null;
+    if(!clienteGoogle){
+      $("completeForm").classList.add("hidden");
+      googleAuthMsg("");
+    } else if(clienteGoogle.completo){
+      $("completeForm").classList.add("hidden");
+      googleAuthMsg("");
+      prefillFromCliente(dados);
+    }
+    renderGoogleAuth();
+  };
+  window.__casaDoLancheMostrarCompletarCadastro = function(prefill){
+    if(!clienteGoogle) return;
+    prefill = prefill || {};
+    var local = loadProfile();
+    $("compName").value = prefill.nome || clienteGoogle.nome || local.name || "";
+    $("compPhone").value = prefill.telefone || clienteGoogle.telefone ||
+      local.telefone || "";
+    $("compStreet").value = prefill.rua || "";
+    $("compNumber").value = prefill.numero || "";
+    $("compDistrict").value = prefill.bairro || "";
+    $("compRef").value = prefill.referencia || "";
+    var msg = $("completeMsg");
+    msg.textContent = prefill.erroCadastro
+      ? "Não consegui conferir seu cadastro agora. Preencha e salve; " +
+        "se não der, toque em “Preencher depois” e peça normalmente."
+      : "";
+    msg.classList.toggle("on", !!prefill.erroCadastro);
+    $("completeForm").classList.remove("hidden");
+    renderGoogleAuth();
+    // Cadastro incompleto: leva direto para Meus dados (uma vez por sessão
+    // se a pessoa tocar em "Preencher depois"). Não arranca a pessoa de um
+    // pedido/sacola aberto (ex.: toque na notificação): o formulário fica
+    // esperando em Meus dados e o botão "Completar cadastro" aparece lá.
+    if(completarDispensadoUid !== clienteGoogle.uid &&
+       (currentTab === "boasvindas" || currentTab === "inicio" ||
+        currentTab === "dados" || currentTab === "favoritos"))
+      showTab("dados");
+  };
+  window.__casaDoLancheGoogleAuthMsg = googleAuthMsg;
+  function pedirLoginGoogle(){
+    if(clienteGoogle){ showTab("dados"); return; }
+    if(typeof window.__casaDoLancheGoogleLogin !== "function"){
+      googleAuthMsg("O login ainda está carregando. Tente de novo em instantes.");
+      showTab("dados");
+      return;
+    }
+    googleAuthMsg("");
+    var btn = $("googleLoginBtn");
+    btn.disabled = true;
+    btn.textContent = "Abrindo o Google…";
+    window.__casaDoLancheGoogleLogin().catch(function(err){
+      var codigo = err && err.code;
+      googleAuthMsg(codigo === "auth/popup-closed-by-user" ||
+                    codigo === "auth/cancelled-popup-request"
+        ? "Login cancelado. Você pode pedir sem login, normalmente."
+        : "Não consegui entrar com o Google agora. Tente de novo ou peça sem login.");
+      if(currentTab === "boasvindas") showTab("dados");
+    }).then(function(){
+      btn.disabled = false;
+      btn.innerHTML = "<span class=\"g-mark\" aria-hidden=\"true\">G</span> Entrar com Google";
+    });
+  }
+  $("googleLoginBtn").addEventListener("click", pedirLoginGoogle);
+  $("welcomeGoogleBtn").addEventListener("click", pedirLoginGoogle);
+  $("googleLogoutBtn").addEventListener("click", function(){
+    if(typeof window.__casaDoLancheGoogleLogout === "function")
+      window.__casaDoLancheGoogleLogout().catch(function(){
+        googleAuthMsg("Não consegui sair agora. Tente de novo.");
+      });
+  });
+  $("googleCompleteBtn").addEventListener("click", function(){
+    completarDispensadoUid = "";
+    window.__casaDoLancheMostrarCompletarCadastro({});
+    $("completeForm").scrollIntoView({behavior:"smooth", block:"start"});
+  });
+  $("completeLaterBtn").addEventListener("click", function(){
+    if(clienteGoogle){
+      completarDispensadoUid = clienteGoogle.uid;
+      try {
+        window.sessionStorage.setItem("casaDoLancheCompletarDepois",
+          clienteGoogle.uid);
+      } catch(e) {}
+    }
+    $("completeForm").classList.add("hidden");
+    googleAuthMsg("Tudo bem! Você completa quando quiser, aqui em Meus dados. " +
+      "O pedido segue normal.");
+    renderGoogleAuth();
+  });
+  $("completeForm").addEventListener("submit", function(e){
+    e.preventDefault();
+    var msg = $("completeMsg");
+    var mostrarErro = function(texto){
+      msg.textContent = texto;
+      msg.classList.add("on");
+    };
+    if(!clienteGoogle){
+      mostrarErro("Entre com o Google primeiro para salvar o cadastro.");
+      return;
+    }
+    var nome = $("compName").value.trim().slice(0, 80);
+    var telefone = $("compPhone").value.trim().slice(0, 20);
+    var rua = $("compStreet").value.trim().slice(0, 120);
+    var numero = $("compNumber").value.trim().slice(0, 20);
+    var bairro = $("compDistrict").value.trim().slice(0, 80);
+    var referencia = $("compRef").value.trim().slice(0, 120);
+    var digitos = telefone.replace(/\D/g, "");
+    if(!nome) return mostrarErro("Preencha seu nome.");
+    if(digitos.length < 10 || digitos.length > 13 ||
+       !/^[0-9+() -]+$/.test(telefone))
+      return mostrarErro("Confira o telefone/WhatsApp com DDD, ex.: (98) 9 9999-9999.");
+    if(!rua || !numero || !bairro)
+      return mostrarErro("Preencha rua, número e bairro para a entrega.");
+    var endereco = rua + ", nº " + numero + " - " + bairro +
+      (referencia ? " (Ref.: " + referencia + ")" : "");
+    var dados = {
+      nome: nome, telefone: telefone, rua: rua, numero: numero,
+      bairro: bairro, referencia: referencia, endereco: endereco,
+      email: clienteGoogle.email || "",
+      fotoUrl: validPhoto(profilePhoto) || clienteGoogle.fotoUrl || ""
+    };
+    if(typeof window.__casaDoLancheSalvarCliente !== "function")
+      return mostrarErro("Ainda carregando. Tente salvar de novo em instantes.");
+    var btn = $("completeSaveBtn");
+    btn.disabled = true;
+    btn.textContent = "Salvando…";
+    window.__casaDoLancheSalvarCliente(dados).then(function(){
+      clienteGoogle.telefone = telefone;
+      clienteGoogle.nome = nome;
+      clienteGoogle.completo = true;
+      completarDispensadoUid = "";
+      try {
+        window.sessionStorage.removeItem("casaDoLancheCompletarDepois");
+      } catch(e2) {}
+      $("completeForm").classList.add("hidden");
+      $("custName").value = nome;
+      $("custAddr").value = endereco;
+      $("profName").value = nome;
+      $("profAddr").value = endereco;
+      storeProfile(nome, endereco, gpsLocation,
+        {telefone: telefone, clienteUid: clienteGoogle.uid,
+         email: clienteGoogle.email});
+      googleAuthMsg("Cadastro salvo ✓ Seu próximo pedido já vem preenchido.");
+      renderGoogleAuth();
+    }).catch(function(){
+      mostrarErro("Não consegui salvar agora. Confira a internet e tente de " +
+        "novo — ou toque em “Preencher depois” e peça normalmente.");
+    }).then(function(){
+      btn.disabled = false;
+      btn.textContent = "Salvar e continuar";
+    });
+  });
+  renderGoogleAuth();
 
   /* ----- meus pedidos: status em tempo real (vários ao mesmo tempo) -----
      A lista de pedidos do cliente fica SÓ no cache local deste aparelho
@@ -2818,6 +3157,13 @@
       status: isPix ? "aguardando_pagamento" : "aguardando"
     };
     if(isPix) order.emailCliente = d.email;
+    // Logado com Google: uid + telefone do cadastro vão no pedido (o
+    // Worker confere o formato e grava). Sem login, nada muda.
+    if(clienteGoogle && clienteGoogle.uid){
+      order.clienteUid = clienteGoogle.uid;
+      var telPedido = clienteGoogle.telefone || loadProfile().telefone || "";
+      if(telPedido) order.telefone = telPedido;
+    }
     var fotoPedido = validPhoto(profilePhoto);
     if(fotoPedido) order.fotoCliente = fotoPedido;
     var gpsOk = d.isDelivery ? validGps(d.gps) : null;
@@ -3510,7 +3856,7 @@
   // o cardápio embutido acima continua valendo (fallback).
   try {
     const { initializeApp, getApps } = await import("https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js");
-    const { initializeFirestore, getFirestore, collection, doc, addDoc, getDoc, getDocFromServer, onSnapshot, query, orderBy, limit, serverTimestamp, memoryLocalCache } = await import("https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js");
+    const { initializeFirestore, getFirestore, collection, doc, addDoc, getDoc, getDocFromServer, setDoc, onSnapshot, query, orderBy, limit, serverTimestamp, memoryLocalCache } = await import("https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js");
     const firebaseConfig = {
       apiKey: "AIzaSyDOVyVu9YqyAEolhgUUAP7AypGFvhDKOBQ",
       authDomain: "gen-lang-client-0007053652.firebaseapp.com",
@@ -3531,6 +3877,126 @@
         {experimentalAutoDetectLongPolling: true, localCache: memoryLocalCache()},
         "ai-studio-44c20e01-5845-4ebe-9b23-879498db07e2");
     } catch (e) { db = getFirestore(app, "ai-studio-44c20e01-5845-4ebe-9b23-879498db07e2"); }
+    /* Login Google do cliente (opcional; sem login o pedido segue igual).
+       Auth no mesmo app Firebase; cadastro em clientes/{uid} no Firestore
+       nomeado acima (mesmo db do cardápio/pedidos). A tela fica no script
+       principal: aqui só Auth + leitura/escrita do cadastro, via pontes
+       __casaDoLanche*. Falha aqui não pode derrubar cardápio/pedido. */
+    try {
+      const { getAuth, GoogleAuthProvider, signInWithPopup, signInWithRedirect,
+              getRedirectResult, onAuthStateChanged, signOut } =
+        await import("https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js");
+      const auth = getAuth(app);
+      const googleProvider = new GoogleAuthProvider();
+      googleProvider.setCustomParameters({ prompt: "select_account" });
+      let uidConferido = "";
+      const conferirCadastro = async (user) => {
+        if (!user || uidConferido === user.uid) return;
+        uidConferido = user.uid;
+        const base = {
+          uid: user.uid,
+          nome: user.displayName || "",
+          email: user.email || "",
+          fotoUrl: user.photoURL || "",
+          telefone: "",
+          completo: false
+        };
+        let cadastro = null, erroCadastro = false;
+        try {
+          const snap = await getDoc(doc(db, "clientes", user.uid));
+          if (snap.exists()) cadastro = snap.data() || {};
+        } catch (e) {
+          // Regra ainda não publicada / sem rede: não trava o cliente —
+          // mostra o formulário e o salvar tenta de novo.
+          erroCadastro = true;
+          console.warn("Cadastro do cliente: leitura falhou.", e && e.code);
+        }
+        if (cadastro && cadastro.completo === true) {
+          if (window.__casaDoLancheDefinirClienteGoogle)
+            window.__casaDoLancheDefinirClienteGoogle({
+              ...base,
+              nome: cadastro.nome || base.nome,
+              email: cadastro.email || base.email,
+              fotoUrl: cadastro.fotoUrl || base.fotoUrl,
+              telefone: cadastro.telefone || "",
+              endereco: cadastro.endereco || "",
+              completo: true
+            });
+          return;
+        }
+        if (window.__casaDoLancheDefinirClienteGoogle)
+          window.__casaDoLancheDefinirClienteGoogle({
+            ...base,
+            nome: (cadastro && cadastro.nome) || base.nome,
+            telefone: (cadastro && cadastro.telefone) || "",
+            completo: false
+          });
+        if (window.__casaDoLancheMostrarCompletarCadastro)
+          window.__casaDoLancheMostrarCompletarCadastro({
+            nome: (cadastro && cadastro.nome) || base.nome,
+            telefone: (cadastro && cadastro.telefone) || "",
+            rua: (cadastro && cadastro.rua) || "",
+            numero: (cadastro && cadastro.numero) || "",
+            bairro: (cadastro && cadastro.bairro) || "",
+            referencia: (cadastro && cadastro.referencia) || "",
+            erroCadastro
+          });
+      };
+      window.__casaDoLancheGoogleLogin = async () => {
+        try {
+          await signInWithPopup(auth, googleProvider);
+        } catch (e) {
+          // Popup bloqueado/sem suporte (WebView): vai de redirect e o
+          // getRedirectResult/onAuthStateChanged retoma na volta.
+          if (e && (e.code === "auth/popup-blocked" ||
+                    e.code === "auth/operation-not-supported-in-this-environment")) {
+            await signInWithRedirect(auth, googleProvider);
+            return;
+          }
+          throw e;
+        }
+      };
+      window.__casaDoLancheGoogleLogout = async () => {
+        uidConferido = "";
+        await signOut(auth);
+      };
+      window.__casaDoLancheSalvarCliente = async (dados) => {
+        const user = auth.currentUser;
+        if (!user) throw new Error("sem_login");
+        await setDoc(doc(db, "clientes", user.uid), {
+          nome: dados.nome || "",
+          telefone: dados.telefone || "",
+          rua: dados.rua || "",
+          numero: dados.numero || "",
+          bairro: dados.bairro || "",
+          referencia: dados.referencia || "",
+          endereco: dados.endereco || "",
+          email: dados.email || user.email || "",
+          fotoUrl: dados.fotoUrl || user.photoURL || "",
+          completo: true,
+          atualizadoEmMs: Date.now()
+        }, { merge: true });
+      };
+      // Volta do signInWithRedirect: o resultado também dispara o
+      // onAuthStateChanged; aqui só registramos erro p/ a tela avisar.
+      getRedirectResult(auth).catch((e) => {
+        console.warn("Login Google (redirect) falhou.", e && e.code);
+        if (window.__casaDoLancheGoogleAuthMsg)
+          window.__casaDoLancheGoogleAuthMsg(
+            "Não consegui entrar com o Google agora. Tente de novo ou peça sem login.");
+      });
+      onAuthStateChanged(auth, (user) => {
+        if (!user) {
+          uidConferido = "";
+          if (window.__casaDoLancheDefinirClienteGoogle)
+            window.__casaDoLancheDefinirClienteGoogle(null);
+          return;
+        }
+        conferirCadastro(user);
+      });
+    } catch (e) {
+      console.warn("Login Google indisponível; site segue sem login.", e && e.code);
+    }
     /* Cardápio em tempo real. A regra atual pode negar LISTAR a coleção
        sem login (permission-denied): nesse caso NÃO fica repetindo a cada
        3s — cai para leitura doc a doc (get/onSnapshot por ID conhecido:

@@ -18,6 +18,14 @@
 // painel do Mercado Pago), o webhook exige assinatura válida; sem ele, o
 // webhook segue aceito porque a confirmação sempre reconsulta a API do MP.
 //
+// Login Google do cliente (app nativo): rotas /auth/google/* fazem o OAuth
+// no servidor — GOOGLE_CLIENT_ID é público (var no wrangler.toml) e
+// GOOGLE_CLIENT_SECRET é segredo só do Cloudflare. O id_token fica no
+// Firestore (auth_sessoes/{sha256(state)}, 5 min, leitura única) até o app
+// buscar em /auth/google/resultado e entrar no Firebase Auth com ele.
+// Sem ID/segredo, as rotas respondem 503 login_google_nao_configurado e o
+// resto do site/pedido sem login segue normal.
+//
 // Endurecimento (auditoria 21/12/2026): headers de segurança em tudo que o
 // Worker serve, código/README fora do site (404), limite por IP nos
 // endpoints públicos, /notify conferindo o pedido no Firestore antes de
@@ -134,6 +142,7 @@ const ARQUIVOS_BLOQUEADOS = new Set([
   "/wrangler.json",
   "/wrangler.jsonc",
   "/readme.md",
+  "/firestore-regras-clientes.txt",
   "/.assetsignore",
   "/_headers",
   "/_redirects",
@@ -2158,6 +2167,15 @@ export function montarPedidoServidor(body, produtos, config) {
   }
   const chave = typeof body.chaveCliente === "string" ? body.chaveCliente.trim() : "";
   if (CHAVE_CLIENTE_RE.test(chave)) pedido.chaveCliente = chave;
+  // Cliente logado (Google/Firebase Auth): uid + telefone/WhatsApp vão no
+  // pedido p/ a loja identificar e falar com ele. Opcionais — sem login o
+  // pedido segue igual; valor fora do formato é descartado (não recusa a
+  // venda por causa de um campo de identificação).
+  const clienteUid = typeof body.clienteUid === "string" ? body.clienteUid.trim() : "";
+  if (/^[A-Za-z0-9_-]{1,128}$/.test(clienteUid)) pedido.clienteUid = clienteUid;
+  const telefone = typeof body.telefone === "string" ? body.telefone.trim() : "";
+  if (telefone.length <= 20 && /^[0-9+() -]+$/.test(telefone) && /\d/.test(telefone))
+    pedido.telefone = telefone;
   return { ok: true, pedido, valores };
 }
 
@@ -3397,6 +3415,255 @@ async function handleNotify(request, env) {
   return jsonResponse({ ok: true, evento: dados.evento }, 200);
 }
 
+// --- Login Google do cliente (OAuth no servidor, p/ o app nativo) ----------
+// Fluxo: o app gera um state aleatório, abre /auth/google/iniciar?state=...
+// no navegador, o Google volta em /auth/google/callback, o Worker troca o
+// código pelo id_token e guarda em auth_sessoes/{sha256(state)} por 5 min;
+// o app busca em /auth/google/resultado?state=... (leitura única: apaga ao
+// entregar) e entra no Firebase Auth com esse id_token. O state nunca vira
+// ID de documento em claro e o token nunca aparece em página/log.
+
+const GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
+const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
+const AUTH_SESSAO_TTL_MS = 5 * 60 * 1000;
+const STATE_AUTH_RE = /^[A-Za-z0-9_-]{32,64}$/;
+
+// State do OAuth: 32–64 chars URL-safe (o app gera com aleatoriedade forte).
+export function validarStateAuth(state) {
+  return typeof state === "string" && STATE_AUTH_RE.test(state);
+}
+
+// URL de autorização do Google (pura/testável).
+export function montarUrlGoogleAuth({ clientId, origin, state }) {
+  const url = new URL(GOOGLE_AUTH_URL);
+  url.searchParams.set("client_id", String(clientId || ""));
+  url.searchParams.set("redirect_uri", `${origin}/auth/google/callback`);
+  url.searchParams.set("response_type", "code");
+  url.searchParams.set("scope", "openid email profile");
+  url.searchParams.set("state", String(state || ""));
+  url.searchParams.set("prompt", "select_account");
+  return url.toString();
+}
+
+function googleClientId(env) {
+  const id = env && env.GOOGLE_CLIENT_ID;
+  return typeof id === "string" && id.trim() ? id.trim() : "";
+}
+function googleClientSecret(env) {
+  const segredo = env && env.GOOGLE_CLIENT_SECRET;
+  return typeof segredo === "string" && segredo.trim() ? segredo.trim() : "";
+}
+// Login só liga com ID + segredo (iniciar sem segredo seria beco sem saída
+// no callback) e com a conta de serviço p/ guardar a sessão no Firestore.
+function loginGoogleConfigurado(env) {
+  return Boolean(
+    googleClientId(env) && googleClientSecret(env) && parseContaServico(env)
+  );
+}
+
+async function sha256Hex(texto) {
+  const hash = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(texto)
+  );
+  return Array.from(new Uint8Array(hash))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+// Página simples do callback (sucesso/erro). Texto fixo nosso, sem dado do
+// cliente e NUNCA com o token.
+function paginaAuthGoogle(titulo, mensagem, status) {
+  const html =
+    "<!DOCTYPE html><html lang=\"pt-BR\"><head><meta charset=\"utf-8\">" +
+    "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">" +
+    `<title>${titulo} · Casa do Lanche</title>` +
+    "<style>body{font-family:system-ui,sans-serif;background:#fff6e5;color:#171310;" +
+    "display:grid;place-items:center;min-height:100dvh;margin:0;padding:24px;" +
+    "box-sizing:border-box;text-align:center}main{max-width:420px}" +
+    "h1{font-size:1.6rem;margin:0 0 10px}p{color:#5c4a00;line-height:1.5;margin:0}" +
+    "</style></head><body><main>" +
+    `<h1>${titulo}</h1><p>${mensagem}</p>` +
+    "</main></body></html>";
+  return comHeadersSeguranca(
+    new Response(html, {
+      status,
+      headers: {
+        "Content-Type": "text/html; charset=utf-8",
+        "Cache-Control": "no-store",
+      },
+    })
+  );
+}
+
+function urlSessaoAuth(hash) {
+  return `${FIRESTORE_DOCUMENTS_URL}/auth_sessoes/${encodeURIComponent(hash)}`;
+}
+
+async function gravarSessaoAuth(hash, idToken, env, agoraMs = Date.now()) {
+  const token = await obterTokenFirestore(env, agoraMs);
+  const resp = await fetchComTimeout(urlSessaoAuth(hash), {
+    method: "PATCH",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      fields: codificarCamposFirestore({
+        idToken,
+        expiraEmMs: agoraMs + AUTH_SESSAO_TTL_MS,
+        criadoEmMs: agoraMs,
+      }),
+    }),
+  });
+  if (!resp.ok) throw erroComCodigo("auth_sessao_indisponivel", 502);
+}
+
+// null se não existir; lança se o Firestore falhar (≠ "aguardando").
+async function lerSessaoAuth(hash, env) {
+  const token = await obterTokenFirestore(env);
+  const resp = await fetchComTimeout(urlSessaoAuth(hash), {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (resp.status === 404) return null;
+  if (!resp.ok) throw erroComCodigo("auth_sessao_indisponivel", 502);
+  const doc = parseDocumentoFirestore(await resp.json().catch(() => null));
+  return doc ? doc.dados : null;
+}
+
+async function apagarSessaoAuth(hash, env) {
+  const token = await obterTokenFirestore(env);
+  const resp = await fetchComTimeout(urlSessaoAuth(hash), {
+    method: "DELETE",
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!resp.ok && resp.status !== 404)
+    throw erroComCodigo("auth_sessao_indisponivel", 502);
+}
+
+function handleAuthGoogleIniciar(request, env) {
+  if (request.method !== "GET")
+    return jsonResponse({ ok: false, erro: "metodo_nao_permitido" }, 405);
+  const limite = limitarPorIp(request, "auth_google_iniciar", 30, 60 * 1000);
+  if (limite) return limite;
+  const url = new URL(request.url);
+  const state = url.searchParams.get("state") || "";
+  if (!validarStateAuth(state))
+    return jsonResponse({ ok: false, erro: "state_invalido" }, 400);
+  if (!loginGoogleConfigurado(env))
+    return jsonResponse({ ok: false, erro: "login_google_nao_configurado" }, 503);
+  return comHeadersSeguranca(
+    new Response(null, {
+      status: 302,
+      headers: {
+        Location: montarUrlGoogleAuth({
+          clientId: googleClientId(env),
+          origin: url.origin,
+          state,
+        }),
+        "Cache-Control": "no-store",
+      },
+    })
+  );
+}
+
+async function handleAuthGoogleCallback(request, env) {
+  if (request.method !== "GET")
+    return jsonResponse({ ok: false, erro: "metodo_nao_permitido" }, 405);
+  const limite = limitarPorIp(request, "auth_google_callback", 30, 60 * 1000);
+  if (limite) return limite;
+  const url = new URL(request.url);
+  const state = url.searchParams.get("state") || "";
+  const code = url.searchParams.get("code") || "";
+  const erroGoogle = url.searchParams.get("error") || "";
+  if (erroGoogle || !validarStateAuth(state) || !code)
+    return paginaAuthGoogle(
+      "Login não concluído",
+      "O login com o Google foi cancelado ou não deu certo. Volte ao aplicativo Casa do Lanche e tente de novo.",
+      400
+    );
+  if (!loginGoogleConfigurado(env))
+    return paginaAuthGoogle(
+      "Login indisponível",
+      "O login com o Google ainda não está ligado. Volte ao aplicativo Casa do Lanche e peça sem login, normalmente.",
+      503
+    );
+  let idToken = "";
+  try {
+    const resp = await fetchComTimeout(GOOGLE_TOKEN_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        code,
+        client_id: googleClientId(env),
+        client_secret: googleClientSecret(env),
+        redirect_uri: `${url.origin}/auth/google/callback`,
+        grant_type: "authorization_code",
+      }).toString(),
+    });
+    const dados = resp.ok ? await resp.json().catch(() => null) : null;
+    idToken =
+      dados && typeof dados.id_token === "string" ? dados.id_token.trim() : "";
+    // id_token é um JWT (3 partes); qualquer outra coisa não é sessão.
+    if (!idToken || idToken.split(".").length !== 3 || idToken.length > 8192)
+      throw erroComCodigo("auth_google_falhou", 502);
+    await gravarSessaoAuth(await sha256Hex(state), idToken, env);
+  } catch (erro) {
+    // Sem detalhe do Google/Firestore na página nem no log (nada de token).
+    console.log(
+      "auth google: callback falhou:",
+      (erro && erro.codigo) || "erro_desconhecido"
+    );
+    return paginaAuthGoogle(
+      "Login não concluído",
+      "Não consegui concluir o login agora. Volte ao aplicativo Casa do Lanche e tente de novo.",
+      502
+    );
+  }
+  return paginaAuthGoogle(
+    "Login concluído ✓",
+    "Volte ao aplicativo Casa do Lanche para continuar. Pode fechar esta página.",
+    200
+  );
+}
+
+async function handleAuthGoogleResultado(request, env) {
+  if (request.method !== "GET")
+    return jsonResponse({ ok: false, erro: "metodo_nao_permitido" }, 405);
+  // O app consulta de tempos em tempos enquanto espera o navegador voltar:
+  // limite folgado, mas fechado o bastante contra chute de state.
+  const limite = limitarPorIp(request, "auth_google_resultado", 120, 60 * 1000);
+  if (limite) return limite;
+  const url = new URL(request.url);
+  const state = url.searchParams.get("state") || "";
+  if (!validarStateAuth(state))
+    return jsonResponse({ ok: false, erro: "state_invalido" }, 400);
+  if (!loginGoogleConfigurado(env))
+    return jsonResponse({ ok: false, erro: "login_google_nao_configurado" }, 503);
+  try {
+    const hash = await sha256Hex(state);
+    const sessao = await lerSessaoAuth(hash, env);
+    const idToken =
+      sessao && typeof sessao.idToken === "string" ? sessao.idToken : "";
+    const expiraEmMs = sessao ? Number(sessao.expiraEmMs) : NaN;
+    if (!idToken || !Number.isFinite(expiraEmMs) || expiraEmMs <= Date.now()) {
+      // Vencida/inválida: limpa p/ não ficar token parado no banco.
+      if (sessao) await apagarSessaoAuth(hash, env).catch(() => {});
+      return jsonResponse({ ok: false, erro: "aguardando" }, 404);
+    }
+    // Leitura única: apaga ANTES de entregar; se não apagar, não entrega
+    // (o app tenta de novo) — token não pode ser buscado duas vezes.
+    await apagarSessaoAuth(hash, env);
+    return jsonResponse({ ok: true, idToken }, 200);
+  } catch (erro) {
+    console.log(
+      "auth google: resultado falhou:",
+      (erro && erro.codigo) || "erro_desconhecido"
+    );
+    return jsonResponse({ ok: false, erro: "indisponivel" }, 502);
+  }
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -3409,9 +3676,17 @@ export default {
     if (url.pathname === "/pix/status") return handlePixStatus(request, env);
     if (url.pathname === "/pix/config") return handlePixConfig(request, env);
     if (url.pathname === "/pedido/criar") return handlePedidoCriar(request, env);
+    if (url.pathname === "/auth/google/iniciar")
+      return handleAuthGoogleIniciar(request, env);
+    if (url.pathname === "/auth/google/callback")
+      return handleAuthGoogleCallback(request, env);
+    if (url.pathname === "/auth/google/resultado")
+      return handleAuthGoogleResultado(request, env);
     if (url.pathname.startsWith("/pedido/"))
       return jsonResponse({ ok: false, erro: "rota_nao_encontrada" }, 404);
     if (url.pathname.startsWith("/pix/"))
+      return jsonResponse({ ok: false, erro: "rota_nao_encontrada" }, 404);
+    if (url.pathname.startsWith("/auth/"))
       return jsonResponse({ ok: false, erro: "rota_nao_encontrada" }, 404);
     // Todo o resto (páginas, manifest, sw.js, versoes.json, ícone) é asset
     // estático — o wrangler.toml manda essas rotas passarem aqui primeiro
