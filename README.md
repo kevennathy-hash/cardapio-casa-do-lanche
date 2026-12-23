@@ -175,9 +175,34 @@ service cloud.firestore {
 
 - **Foto**: enviada pelo Admin, comprimida no navegador e salva no Firestore
   (sem Firebase Storage/Blaze). Produto sem foto usa a foto padrão embutida.
-- **Unidades**: estoque por produto. Vazio = sem controle. Com 0 (ou produto
-  inativo) aparece **Esgotado** e não entra na sacola; a sacola nunca passa
-  do estoque.
+- **Unidades**: estoque por produto. Vazio = sem controle (o Admin nativo
+  grava `-1` quando o campo fica vazio; os dois significam sem controle).
+  Com 0 (ou produto inativo) aparece **Esgotado** e não entra na sacola; a
+  sacola nunca passa do estoque.
+- **Baixa automática de estoque** (2026-12-23): quando o pedido fica visível
+  para a loja, o Worker desconta as unidades dos produtos com controle —
+  **dinheiro** logo após a criação em `/pedido/criar`, **Pix só quando o
+  pagamento confirma** e o pedido é liberado (Pix não pago/expirado nunca
+  baixa). Se o pedido for **recusado ou cancelado depois da baixa**, as
+  unidades voltam ao estoque. Como a recusa é escrita direta do Admin
+  (site/nativo) no Firestore, a devolução — e qualquer baixa que tenha
+  escapado da imediata — é garantida pela **reconciliação no cron** do
+  Worker (a cada 5 min). Tudo idempotente: flags `estoqueBaixado` /
+  `estoqueDevolvido` no pedido + gravação atômica via `:commit` do
+  Firestore (flag com trava de versão e incrementos nos produtos na mesma
+  transação); retry/webhook duplicado não baixa duas vezes, e o estoque
+  nunca fica negativo (a baixa é limitada ao estoque atual e a quantidade
+  realmente baixada fica em `estoqueBaixadoItens`, que é o que a devolução
+  repõe). Pedidos criados antes de 2026-12-23 12:55 (-03) não baixam
+  retroativamente na reconciliação. **Atenção: pedido de teste agora baixa
+  estoque de verdade** — recusar/cancelar o pedido de teste devolve.
+- **Comanda** (2026-12-23): botão **🧾 Comanda** em cada pedido do Admin
+  (site e APK nativo Admin 2.5) gera a comanda em texto formatado (loja,
+  número, data/hora, cliente, entrega/retirada + endereço, itens com
+  sabor/observação, subtotal, taxa, total, pagamento/troco ou Pago no Pix,
+  observação) com **Compartilhar** (WhatsApp etc.) e **Imprimir** (bobina
+  80mm/A4, preto e branco). Telefone só aparece se o pedido tiver o campo
+  (o checkout atual não coleta telefone).
 - **Sabores**: um por linha no Admin. O cliente é obrigado a escolher o sabor
   ao adicionar, e o sabor vai para a sacola e para a mensagem do WhatsApp.
 - **Preço** em reais no Admin (guardado em centavos no Firestore).

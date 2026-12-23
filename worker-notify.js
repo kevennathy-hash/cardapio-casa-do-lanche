@@ -1133,7 +1133,7 @@ async function atualizarPedidoFirestore(
 async function consultarPedidosPorStatus(
   env,
   statuses,
-  { maxPaginas = 20, tamanhoPagina = 50 } = {}
+  { maxPaginas = 20, tamanhoPagina = 50, descendente = false } = {}
 ) {
   const token = await obterTokenFirestore(env);
   const where = {
@@ -1154,10 +1154,21 @@ async function consultarPedidosPorStatus(
         where,
         orderBy: ordenadoPorData
           ? [
-              { field: { fieldPath: "criadoEmMs" }, direction: "ASCENDING" },
-              { field: { fieldPath: "__name__" }, direction: "ASCENDING" },
+              {
+                field: { fieldPath: "criadoEmMs" },
+                direction: descendente ? "DESCENDING" : "ASCENDING",
+              },
+              {
+                field: { fieldPath: "__name__" },
+                direction: descendente ? "DESCENDING" : "ASCENDING",
+              },
             ]
-          : [{ field: { fieldPath: "__name__" }, direction: "ASCENDING" }],
+          : [
+              {
+                field: { fieldPath: "__name__" },
+                direction: descendente ? "DESCENDING" : "ASCENDING",
+              },
+            ],
         limit: tamanhoPagina,
       };
       if (cursor) structuredQuery.startAt = { values: cursor, before: false };
@@ -1317,6 +1328,21 @@ async function sincronizarPedidoComPagamento({
       if (!decisao.atualizacoes) break;
     }
   }
+  // Pix confirmado e pedido liberado para a loja: baixa o estoque
+  // (idempotente). O corte de data é ignorado na transição que libera
+  // (pedido criado antes da função, pago depois, também baixa); em
+  // sincronização repetida de pedido antigo já pago, o corte protege.
+  if (
+    decisao.pushAdmin ||
+    (atual.status === "aguardando" && atual.pagamentoStatus === "pago")
+  )
+    await aplicarEstoquePedido(pedidoId, env, "baixa", agoraMs, {
+      ignorarCorte: !!decisao.pushAdmin,
+    });
+  // Cobrança recusada/cancelada no MP cancela o pedido: se um dia ele
+  // tiver baixado (não é o fluxo normal), devolve.
+  if (atual.status === "cancelado")
+    await aplicarEstoquePedido(pedidoId, env, "devolucao", agoraMs);
   const numero = numeroValido(atual.numero);
   if (decisao.pushAdmin) {
     const r = await enviarPayloads(
@@ -1993,11 +2019,10 @@ export function recalcularItensPedido(itensRaw, produtos) {
     qtdTotal += qtd;
     if (qtdTotal > QTD_TOTAL_MAX) return { ok: false, erro: "itens_invalidos" };
     qtdPorProduto[id] = (qtdPorProduto[id] || 0) + qtd;
-    const estoque =
-      produto.stock === null || produto.stock === undefined || produto.stock === ""
-        ? null
-        : Number(produto.stock);
-    if (estoque !== null && Number.isFinite(estoque) && qtdPorProduto[id] > estoque)
+    // Sem controle: stock nulo/ausente/vazio (site) ou negativo (Admin
+    // nativo grava -1 quando o campo fica vazio).
+    const estoque = estoqueControladoValor(produto.stock);
+    if (estoque !== null && qtdPorProduto[id] > estoque)
       return { ok: false, erro: "item_esgotado", produtoId: id };
     itens.push({
       id,
@@ -2154,14 +2179,18 @@ async function lerCardapioFirestore(env) {
   const docs = dados && Array.isArray(dados.documents) ? dados.documents : null;
   if (!docs) return null;
   const produtos = {};
+  const produtosMeta = {};
   let config = null;
   for (const doc of docs) {
     const parsed = parseDocumentoFirestore(doc);
     if (!parsed || !parsed.id) continue;
     if (parsed.id === "config-loja") config = parseConfigLoja(doc.fields);
-    else produtos[parsed.id] = parsed.dados;
+    else {
+      produtos[parsed.id] = parsed.dados;
+      produtosMeta[parsed.id] = { updateTime: parsed.updateTime, name: parsed.name };
+    }
   }
-  return { produtos, config: config || parseConfigLoja(null) };
+  return { produtos, produtosMeta, config: config || parseConfigLoja(null) };
 }
 
 async function buscarPedidoPorChave(chave, env) {
@@ -2336,10 +2365,10 @@ async function handlePedidoCriar(request, env) {
         },
         409
       );
-    // Estoque: conferido no recálculo, mas NÃO baixado aqui — decisão
-    // consciente: baixar na criação sem reposição automática (Pix que
-    // expira/recusa e pedido recusado no Admin não devolvem) esgotaria o
-    // cardápio sozinho. Baixa segura pede reposição nos três caminhos.
+    // Estoque: conferido no recálculo e BAIXADO quando o pedido fica
+    // visível para a loja (dinheiro: logo após criar, abaixo; Pix: só
+    // quando o pagamento confirma). Recusa/cancelamento depois da baixa
+    // devolve as unidades (reconciliação no cron). Ver seção de estoque.
     const montado = montarPedidoServidor(body, cardapio.produtos, cardapio.config);
     if (!montado.ok)
       return jsonResponse(
@@ -2353,6 +2382,13 @@ async function handlePedidoCriar(request, env) {
         montado.status || 422
       );
     const criado = await criarPedidoFirestore(montado.pedido, env, Date.now(), chave);
+    // Dinheiro já nasce visível para a loja: baixa o estoque agora
+    // (idempotente; se falhar, a reconciliação do cron baixa depois).
+    // Pix (aguardando_pagamento) NÃO baixa aqui — só quando pagar.
+    if (montado.pedido.status === "aguardando")
+      await aplicarEstoquePedido(criado.id, env, "baixa", Date.now(), {
+        ignorarCorte: true,
+      });
     if (criado.jaExistia)
       return jsonResponse(
         {
@@ -2388,6 +2424,251 @@ async function handlePedidoCriar(request, env) {
       (erro && erro.status) || 502
     );
   }
+}
+
+// ---------------------------------------------------------------------------
+// Baixa automática de estoque (2026-12-23, pedido do Keven).
+//
+// Quando o pedido fica VISÍVEL para a loja, as unidades dos produtos com
+// controle de estoque são descontadas:
+//   - dinheiro: logo após a criação em /pedido/criar;
+//   - Pix: só quando o pagamento confirma e o pedido é liberado
+//     (sincronizarPedidoComPagamento) — Pix não pago nunca baixa.
+// Se o pedido for recusado/cancelado DEPOIS da baixa, as unidades voltam.
+// A recusa acontece por escrita direta do Admin (site/nativo) no
+// Firestore, então a devolução é garantida pela reconciliação no cron
+// (a cada 5 min), que também baixa qualquer pedido visível que tenha
+// escapado da baixa imediata (falha de rede, fallback direto do cliente).
+//
+// Idempotência: flags no pedido (estoqueBaixado/estoqueDevolvido) +
+// gravação atômica via :commit do Firestore — a flag do pedido (com
+// trava de versão updateTime) e os incrementos nos produtos vão na MESMA
+// transação: ou grava tudo, ou nada. Retry/webhook duplicado relê, vê a
+// flag e não baixa de novo. O estoque nunca fica negativo: a baixa é
+// limitada ao estoque atual lido (com trava de versão do produto) e a
+// quantidade realmente baixada fica em estoqueBaixadoItens, que é o que
+// a devolução repõe.
+// ---------------------------------------------------------------------------
+
+// Pedidos criados antes deste instante são de antes da baixa automática:
+// a reconciliação NÃO baixa retroativamente (senão pedidos antigos já
+// entregues esvaziariam o estoque). Baixa imediata (dinheiro recém-criado
+// e Pix que acabou de confirmar) ignora o corte.
+const ESTOQUE_BAIXA_DESDE_MS = 1798041331386; // 2026-12-23 12:55 -03
+const STATUS_VISIVEIS_LOJA = new Set(["aguardando", "aceito", "pronto", "saiu", "entregue"]);
+const PRODUTO_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+
+// Valor de estoque com controle, ou null = sem controle (nulo/ausente/
+// vazio no site, negativo no Admin nativo, lixo não numérico).
+export function estoqueControladoValor(valor) {
+  if (valor === null || valor === undefined || valor === "") return null;
+  const n = Number(valor);
+  if (!Number.isFinite(n) || n < 0) return null;
+  return Math.round(n);
+}
+
+// Quantidades somadas por produto a partir dos itens do pedido.
+export function quantidadesItensPedido(itens) {
+  const qtds = {};
+  if (!Array.isArray(itens)) return qtds;
+  for (const item of itens) {
+    if (!item || typeof item !== "object") continue;
+    const id = typeof item.id === "string" ? item.id.trim() : "";
+    if (!PRODUTO_ID_RE.test(id)) continue;
+    const qtd = Math.round(Number(item.qtd));
+    if (!Number.isFinite(qtd) || qtd < 1 || qtd > 99) continue;
+    qtds[id] = Math.min(200, (qtds[id] || 0) + qtd);
+  }
+  return qtds;
+}
+
+// O pedido está com o estoque atualmente descontado?
+export function estoqueDescontado(pedido) {
+  return !!(pedido && pedido.estoqueBaixado === true && pedido.estoqueDevolvido !== true);
+}
+
+// Decisão pura: este pedido deve baixar (acao="baixa") ou devolver
+// (acao="devolucao") estoque agora? Retorna {deve, quantidades}.
+export function decidirEstoquePedido(pedido, acao) {
+  const p = pedido || {};
+  if (acao === "baixa") {
+    if (!STATUS_VISIVEIS_LOJA.has(p.status) || estoqueDescontado(p))
+      return { deve: false, quantidades: {} };
+    return { deve: true, quantidades: quantidadesItensPedido(p.itens) };
+  }
+  if (acao === "devolucao") {
+    if (!["recusado", "cancelado"].includes(p.status) || !estoqueDescontado(p))
+      return { deve: false, quantidades: {} };
+    // Devolve o que foi realmente baixado; pedidos sem o mapa (não deve
+    // acontecer) caem para as quantidades dos itens.
+    const baixado =
+      p.estoqueBaixadoItens && typeof p.estoqueBaixadoItens === "object"
+        ? quantidadesItensPedido(
+            Object.entries(p.estoqueBaixadoItens).map(([id, qtd]) => ({ id, qtd }))
+          )
+        : quantidadesItensPedido(p.itens);
+    return { deve: true, quantidades: baixado };
+  }
+  return { deve: false, quantidades: {} };
+}
+
+const FIRESTORE_DOCS_PATH =
+  `projects/${FIRESTORE_PROJECT_ID}/databases/${FIRESTORE_DATABASE_ID}/documents`;
+
+// Monta as writes do :commit atômico (pura/testável). produtos: mapa
+// id -> dados; produtosMeta: id -> {updateTime}. Só entram produtos que
+// existem e têm controle de estoque; na baixa, o desconto é limitado ao
+// estoque atual (nunca negativo). Retorna {writes, quantidadesAplicadas}.
+export function montarWritesEstoque({
+  pedidoId,
+  acao,
+  quantidades,
+  produtos,
+  produtosMeta,
+  pedidoUpdateTime,
+  agoraMs = Date.now(),
+}) {
+  const aplicadas = {};
+  const writes = [];
+  for (const [id, qtd] of Object.entries(quantidades || {})) {
+    const produto = produtos ? produtos[id] : null;
+    if (!produto) continue; // produto apagado: nada a mexer (e não recria)
+    const estoque = estoqueControladoValor(produto.stock);
+    if (estoque === null) continue; // sem controle
+    const delta = acao === "baixa" ? -Math.min(qtd, estoque) : qtd;
+    aplicadas[id] = Math.abs(delta);
+    if (delta === 0) continue;
+    const meta = (produtosMeta && produtosMeta[id]) || {};
+    writes.push({
+      transform: {
+        document: `${FIRESTORE_DOCS_PATH}/cardapio_produtos/${id}`,
+        fieldTransforms: [
+          { fieldPath: "stock", increment: { integerValue: String(delta) } },
+        ],
+      },
+      // Trava: produto mudou desde a leitura (outra baixa, edição no
+      // Admin) -> o commit inteiro falha e quem chama relê e recalcula.
+      currentDocument: meta.updateTime
+        ? { updateTime: meta.updateTime }
+        : { exists: true },
+    });
+  }
+  const camposPedido =
+    acao === "baixa"
+      ? {
+          estoqueBaixado: true,
+          estoqueDevolvido: false,
+          estoqueBaixadoItens: aplicadas,
+          estoqueBaixadoEm: new Date(agoraMs),
+        }
+      : { estoqueDevolvido: true, estoqueDevolvidoEm: new Date(agoraMs) };
+  writes.push({
+    update: {
+      name: `${FIRESTORE_DOCS_PATH}/pedidos/${pedidoId}`,
+      fields: codificarCamposFirestore(camposPedido),
+    },
+    updateMask: { fieldPaths: Object.keys(camposPedido) },
+    ...(pedidoUpdateTime
+      ? { currentDocument: { updateTime: pedidoUpdateTime } }
+      : { currentDocument: { exists: true } }),
+  });
+  return { writes, quantidadesAplicadas: aplicadas };
+}
+
+// Aplica baixa/devolução de um pedido com retry em conflito de versão.
+// Nunca lança para o chamador do fluxo principal: retorna {feito, motivo}
+// e a reconciliação do cron tenta de novo depois se algo falhar.
+async function aplicarEstoquePedido(pedidoId, env, acao, agoraMs = Date.now(), opcoes = {}) {
+  if (!parseContaServico(env)) return { feito: false, motivo: "sem_conta_servico" };
+  for (let tentativa = 0; tentativa < 3; tentativa++) {
+    try {
+      const registro = await lerPedidoFirestore(pedidoId, env, { exigirAuth: true });
+      if (!registro) return { feito: false, motivo: "pedido_nao_encontrado" };
+      const pedido = registro.dados;
+      if (acao === "baixa" && !opcoes.ignorarCorte) {
+        const criadoMs = criadoEmMsDoPedido(pedido);
+        if (criadoMs === null || criadoMs < ESTOQUE_BAIXA_DESDE_MS)
+          return { feito: false, motivo: "antes_do_corte" };
+      }
+      const decisao = decidirEstoquePedido(pedido, acao);
+      if (!decisao.deve) return { feito: false, motivo: "nada_a_fazer" };
+      const cardapio = await lerCardapioFirestore(env);
+      if (!cardapio) return { feito: false, motivo: "firestore_indisponivel" };
+      const { writes, quantidadesAplicadas } = montarWritesEstoque({
+        pedidoId,
+        acao,
+        quantidades: decisao.quantidades,
+        produtos: cardapio.produtos,
+        produtosMeta: cardapio.produtosMeta,
+        pedidoUpdateTime: registro.updateTime,
+        agoraMs,
+      });
+      const token = await obterTokenFirestore(env, agoraMs);
+      const resp = await fetchComTimeout(`${FIRESTORE_DOCUMENTS_URL}:commit`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json; charset=utf-8",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ writes }),
+      });
+      if (resp.ok) {
+        console.log(
+          `estoque ${acao} pedido ${pedidoId}:`,
+          JSON.stringify(quantidadesAplicadas)
+        );
+        return { feito: true, quantidades: quantidadesAplicadas };
+      }
+      if ([400, 409, 412].includes(resp.status) && tentativa < 2) continue;
+      console.log(`estoque ${acao} pedido ${pedidoId}: commit HTTP ${resp.status}`);
+      return { feito: false, motivo: "commit_" + resp.status };
+    } catch (erro) {
+      console.log(`estoque ${acao} pedido ${pedidoId}:`, erro && erro.codigo);
+      if (tentativa === 2) return { feito: false, motivo: "erro" };
+    }
+  }
+  return { feito: false, motivo: "conflito" };
+}
+
+// Reconciliação no cron (5 min): baixa pedidos visíveis criados depois do
+// corte que ainda não baixaram e devolve os recusados/cancelados que
+// baixaram. É o caminho que garante a devolução quando a recusa é escrita
+// direto no Firestore pelo Admin (site/nativo).
+export async function reconciliarEstoquePedidos(env, agoraMs = Date.now()) {
+  if (!parseContaServico(env)) return { baixados: 0, devolvidos: 0 };
+  let baixados = 0;
+  let devolvidos = 0;
+  try {
+    const visiveis = await consultarPedidosPorStatus(
+      env,
+      [...STATUS_VISIVEIS_LOJA],
+      { maxPaginas: 3, tamanhoPagina: 50, descendente: true }
+    );
+    for (const { id, dados } of visiveis) {
+      const criadoMs = criadoEmMsDoPedido(dados);
+      if (criadoMs === null || criadoMs < ESTOQUE_BAIXA_DESDE_MS) continue;
+      if (!decidirEstoquePedido(dados, "baixa").deve) continue;
+      const r = await aplicarEstoquePedido(id, env, "baixa", agoraMs);
+      if (r.feito) baixados++;
+    }
+  } catch (erro) {
+    console.log("estoque cron baixa:", erro && erro.codigo);
+  }
+  try {
+    const encerrados = await consultarPedidosPorStatus(
+      env,
+      ["recusado", "cancelado"],
+      { maxPaginas: 3, tamanhoPagina: 50, descendente: true }
+    );
+    for (const { id, dados } of encerrados) {
+      if (!decidirEstoquePedido(dados, "devolucao").deve) continue;
+      const r = await aplicarEstoquePedido(id, env, "devolucao", agoraMs);
+      if (r.feito) devolvidos++;
+    }
+  } catch (erro) {
+    console.log("estoque cron devolucao:", erro && erro.codigo);
+  }
+  return { baixados, devolvidos };
 }
 
 // Cron: confere pedidos recentes ainda sem valorValidado (fallback direto
@@ -2979,6 +3260,15 @@ async function handleScheduled(event, env) {
       );
   } catch (erro) {
     console.log("valores cron: erro inesperado:", erro && erro.message);
+  }
+  try {
+    const estoque = await reconciliarEstoquePedidos(env, agoraMs);
+    if (estoque.baixados || estoque.devolvidos)
+      console.log(
+        `estoque cron: ${estoque.baixados} baixa(s), ${estoque.devolvidos} devolucao(oes)`
+      );
+  } catch (erro) {
+    console.log("estoque cron: erro inesperado:", erro && erro.message);
   }
   try {
     const resultado = await expirarPedidosPixVencidos(env, agoraMs);

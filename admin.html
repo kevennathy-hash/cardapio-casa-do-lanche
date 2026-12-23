@@ -1507,6 +1507,7 @@ function renderOrders(){
       btns.push(`<span class="hint">🛵 Com o entregador${o.entregadorEmail ? " (" + esc(o.entregadorEmail) + ")" : ""}.</span>`);
       btns.push(`<button class="ghost" type="button" data-order-act="entregue" data-id="${esc(o.id)}">Marcar entregue</button>`);
     }
+    btns.push(`<button class="ghost" type="button" data-comanda="${esc(o.id)}">🧾 Comanda</button>`);
     btns.push(chatBtnHtml(o));
     return `<article class="card order-card ${status === "aguardando" ? "novo" : status === "aceito" ? "preparando" : status === "pronto" ? "pronto" : ""}" data-order-card="${esc(o.id)}">
       <div class="order-head">
@@ -1535,6 +1536,112 @@ function renderOrders(){
   }).join("");
   document.querySelectorAll("[data-order-act]").forEach(btn =>
     btn.addEventListener("click", () => changeOrderStatus(btn.dataset.id, btn.dataset.orderAct)));
+  document.querySelectorAll("[data-comanda]").forEach(btn =>
+    btn.addEventListener("click", () => abrirComanda(btn.dataset.comanda)));
+}
+
+/* ----- comanda do pedido (compartilhar / imprimir) -----
+   Texto puro formatado para bobina 80mm e WhatsApp. Telefone só entra
+   se o pedido tiver o campo (hoje o checkout não coleta telefone). */
+function comandaTexto(o){
+  const linha = "-".repeat(32);
+  const centro = t => {
+    t = String(t || "");
+    const pad = Math.max(0, Math.floor((32 - t.length) / 2));
+    return " ".repeat(pad) + t;
+  };
+  const partes = [centro("CASA DO LANCHE"), linha,
+    "Pedido #" + (o.numero || o.id.slice(0, 6)),
+    fmtWhen(o.criadoEm) || fmtWhen(o.criadoEmMs),
+    linha,
+    "Cliente: " + (o.nome || "Cliente")];
+  const tel = o.telefone || o.whatsapp || o.celular || "";
+  if (tel) partes.push("Telefone: " + tel);
+  if (o.tipo === "retirada") partes.push("RETIRADA NO LOCAL");
+  else {
+    partes.push("ENTREGA");
+    if (o.endereco) partes.push(o.endereco);
+  }
+  partes.push(linha);
+  for (const it of (o.itens || [])) {
+    const q = qtdSegura(it && it.qtd);
+    partes.push(q + "x " + ((it && it.nome) || "") +
+      (it && it.sabor ? " (" + it.sabor + ")" : "") +
+      "  " + money(numSeguro(it && it.preco) * q));
+    const obsItem = it && (it.observacao || it.obs);
+    if (obsItem) partes.push("   Obs: " + obsItem);
+  }
+  partes.push(linha);
+  partes.push("Subtotal: " + money(o.subtotal));
+  if (o.tipo !== "retirada") partes.push("Taxa de entrega: " + money(o.taxa));
+  partes.push("TOTAL: " + money(o.total));
+  if (o.pagamento === "pix")
+    partes.push(isPixPago(o) ? "Pago no Pix - nao receber nada" : "Pix (nao confirmado)");
+  else {
+    partes.push("Pagamento: Dinheiro");
+    if (o.trocoPara)
+      partes.push("Troco para " + money(o.trocoPara) +
+        " (levar " + money(numSeguro(o.trocoPara) - numSeguro(o.total)) + ")");
+  }
+  if (o.observacao) partes.push(linha, "Obs: " + o.observacao);
+  partes.push(linha);
+  return partes.join("\n");
+}
+function abrirComanda(id){
+  const o = orders.find(x => x.id === id);
+  if (!o) return;
+  const texto = comandaTexto(o);
+  document.getElementById("comandaModal")?.remove();
+  const fundo = document.createElement("div");
+  fundo.id = "comandaModal";
+  fundo.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.65);" +
+    "z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px";
+  fundo.innerHTML =
+    '<div style="background:#fff;color:#111;border-radius:16px;max-width:420px;' +
+    'width:100%;max-height:90vh;overflow:auto;padding:18px">' +
+    '<pre style="font:14px/1.45 ui-monospace,Menlo,Consolas,monospace;' +
+    'white-space:pre-wrap;margin:0 0 14px">' + esc(texto) + "</pre>" +
+    '<div style="display:flex;gap:10px;flex-wrap:wrap">' +
+    '<button type="button" data-comanda-acao="compartilhar" style="flex:1;min-height:48px;' +
+    'border:0;border-radius:12px;background:#128c4a;color:#fff;font-weight:800">Compartilhar</button>' +
+    '<button type="button" data-comanda-acao="imprimir" style="flex:1;min-height:48px;' +
+    'border:0;border-radius:12px;background:#111;color:#fff;font-weight:800">Imprimir</button>' +
+    '<button type="button" data-comanda-acao="fechar" style="flex:1;min-height:48px;' +
+    'border:1px solid #ccc;border-radius:12px;background:#fff;font-weight:800">Fechar</button>' +
+    "</div></div>";
+  fundo.addEventListener("click", ev => {
+    const acao = ev.target?.dataset?.comandaAcao;
+    if (ev.target === fundo || acao === "fechar") { fundo.remove(); return; }
+    if (acao === "compartilhar") compartilharComanda(texto);
+    if (acao === "imprimir") imprimirComanda(texto, o);
+  });
+  document.body.appendChild(fundo);
+}
+async function compartilharComanda(texto){
+  try {
+    if (navigator.share) { await navigator.share({text: texto}); return; }
+    throw new Error("sem share");
+  } catch (e) {
+    if (e && e.name === "AbortError") return; // pessoa cancelou
+    try {
+      await navigator.clipboard.writeText(texto);
+      showMsg("Comanda copiada — cole no WhatsApp ✅");
+    } catch {
+      window.open("https://wa.me/?text=" + encodeURIComponent(texto), "_blank", "noopener");
+    }
+  }
+}
+function imprimirComanda(texto, o){
+  const janela = window.open("", "_blank", "width=420,height=640");
+  if (!janela) { showMsg("O navegador bloqueou a janela de impressão. Libere pop-ups para imprimir a comanda.", false); return; }
+  janela.document.write(
+    "<!DOCTYPE html><html lang='pt-BR'><head><meta charset='utf-8'>" +
+    "<title>Comanda #" + esc(o.numero || o.id.slice(0, 6)) + "</title>" +
+    "<style>@page{size:80mm auto;margin:4mm}body{margin:0;color:#000;background:#fff}" +
+    "pre{font:13px/1.45 ui-monospace,Menlo,Consolas,monospace;white-space:pre-wrap;" +
+    "width:72mm;margin:0 auto}</style></head><body><pre>" +
+    esc(texto) + "</pre><script>window.onload=function(){window.print()}<\/script></body></html>");
+  janela.document.close();
 }
 async function changeOrderStatus(id, status){
   const patch = {status, atualizadoEm: serverTimestamp(),
