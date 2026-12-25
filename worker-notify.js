@@ -374,8 +374,12 @@ export function montarAviso({ evento, pedidoId, numero, status, tipo, autor }) {
 function comFanOutToque(base, filtrosBase) {
   const toque = { field: "tag", key: "toque", relation: "=", value: "1" };
   const semToque = { field: "tag", key: "toque", relation: "not_exists" };
-  const juntar = (cond) => filtrosBase.flatMap((f, i) =>
-    f.operator === "OR" ? [f] : [f, { operator: "AND" }, cond]);
+  // Base já com AND (ex.: papel E sacola_id): condição do toque entra
+  // uma vez no fim. Base simples/OR: comportamento de sempre.
+  const juntar = (cond) => filtrosBase.some((f) => f.operator === "AND")
+    ? [...filtrosBase, { operator: "AND" }, cond]
+    : filtrosBase.flatMap((f, i) =>
+        f.operator === "OR" ? [f] : [f, { operator: "AND" }, cond]);
   return [
     { ...base, existing_android_channel_id: ANDROID_CHANNEL_TOQUE_ID,
       android_sound: ANDROID_SOUND_TOQUE, filters: juntar(toque) },
@@ -3259,6 +3263,209 @@ async function liberarPushHorario(tipo, agora, env, agoraMs) {
   }
 }
 
+
+// ---------------------------------------------------------------------------
+// Push de sacola abandonada (pedido do Keven em 2026-12-25).
+//
+// O aparelho (logado ou convidado — tanto faz, é o aparelho) registra a
+// sacola em POST /sacola {aparelhoId, itens, totalCentavos} a cada mudança
+// e grava a tag OneSignal sacola_id=<aparelhoId> (+ sacola_ts). Sem dado
+// pessoal: só contagem e total. Sacola vazia/pedido feito -> itens=0 apaga
+// o registro. O cron (5 min) avisa quem montou sacola há 30+ min e não
+// finalizou: 1 push gentil, no máximo 1 por aparelho por dia, só com a
+// loja aberta de verdade (horário do Admin, ex. 18h-22h; nunca de
+// madrugada, nunca pausada/fechada, nem nos últimos 15 min antes de
+// fechar). Depois do aviso o registro fica marcado (avisadoEmMs +
+// ultimoAvisoData) e é limpo em 24h; sacola velha (>6h sem mexer) não
+// recebe aviso. Coleção sacolas_abandonadas só é acessada pela conta de
+// serviço (regras do Firestore negam o resto por padrão).
+// ---------------------------------------------------------------------------
+
+const SACOLA_ESPERA_MS = 30 * 60 * 1000;
+const SACOLA_VALIDADE_MS = 6 * 60 * 60 * 1000;
+const APARELHO_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function validarRegistroSacola(body) {
+  if (!body || typeof body !== "object" || Array.isArray(body))
+    return { ok: false, erro: "corpo_invalido" };
+  const aparelhoId = typeof body.aparelhoId === "string" ? body.aparelhoId.trim() : "";
+  if (!APARELHO_ID_RE.test(aparelhoId)) return { ok: false, erro: "aparelho_invalido" };
+  const itens = Number(body.itens);
+  if (!Number.isInteger(itens) || itens < 0 || itens > 200)
+    return { ok: false, erro: "itens_invalidos" };
+  const totalCentavos = Number(body.totalCentavos || 0);
+  if (!Number.isFinite(totalCentavos) || totalCentavos < 0 || totalCentavos > 10000000)
+    return { ok: false, erro: "total_invalido" };
+  return { ok: true, dados: { aparelhoId, itens, totalCentavos: Math.round(totalCentavos) } };
+}
+
+// Decide se a sacola merece o aviso agora. Pura/testável.
+export function decidirAvisoSacola(sacola, config, agoraMs = Date.now()) {
+  if (!sacola || !(Number(sacola.itens) > 0)) return false;
+  const atualizadoEmMs = Number(sacola.atualizadoEmMs) || 0;
+  if (!atualizadoEmMs) return false;
+  const idade = agoraMs - atualizadoEmMs;
+  if (idade < SACOLA_ESPERA_MS || idade > SACOLA_VALIDADE_MS) return false;
+  // Já avisado para ESTA sacola (sem mexer depois): não repete.
+  if ((Number(sacola.avisadoEmMs) || 0) >= atualizadoEmMs) return false;
+  const agora = partesSaoPaulo(new Date(agoraMs));
+  // Máximo 1 por aparelho por dia, mesmo que monte outra sacola.
+  if (sacola.ultimoAvisoData === agora.dataISO) return false;
+  // Só loja aberta de verdade (modo teste/manual não dispara marketing)
+  // e com pelo menos 15 min até fechar para dar tempo de pedir.
+  const estado = lojaAberta(config, agoraMs);
+  if (!estado.aberta || estado.motivo !== "aberta") return false;
+  const closeMins = horaParaMins((config || CONFIG_PADRAO).closeTime);
+  if (closeMins !== null && closeMins > agora.mins && closeMins - agora.mins < 15)
+    return false;
+  return true;
+}
+
+export function montarPayloadsSacola(aparelhoId, sacola, config) {
+  const nome = (config && config.storeName) || CONFIG_PADRAO.storeName;
+  const itens = Number(sacola && sacola.itens) || 0;
+  const mensagem = itens > 1
+    ? `Você deixou ${itens} itens na sacola da ${nome}. Quer finalizar seu pedido? 🍔`
+    : `Sua sacola tá te esperando na ${nome} 🍔 Quer finalizar seu pedido?`;
+  const base = {
+    app_id: ONESIGNAL_APP_ID,
+    priority: 10,
+    headings: { en: "Sua sacola tá te esperando 🍔", pt: "Sua sacola tá te esperando 🍔" },
+    contents: { en: mensagem, pt: mensagem },
+    data: { evento: "sacola_abandonada", destinoUrl: SITE_URL + "/?destino=sacola" },
+  };
+  return comFanOutToque(base, [
+    { field: "tag", key: "papel", relation: "=", value: "cliente" },
+    { operator: "AND" },
+    { field: "tag", key: "sacola_id", relation: "=", value: aparelhoId },
+  ]);
+}
+
+function urlSacolaFirestore(aparelhoId) {
+  return `${FIRESTORE_DOCUMENTS_URL}/sacolas_abandonadas/${encodeURIComponent(aparelhoId)}`;
+}
+
+async function lerSacolaFirestore(aparelhoId, env) {
+  const token = await obterTokenFirestore(env);
+  const resp = await fetchComTimeout(urlSacolaFirestore(aparelhoId), {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (resp.status === 404) return null;
+  if (!resp.ok) throw erroComCodigo("firestore_indisponivel", 502);
+  const parsed = parseDocumentoFirestore(await resp.json().catch(() => null));
+  return parsed ? parsed.dados : null;
+}
+
+async function gravarSacolaFirestore(aparelhoId, campos, env) {
+  const params = new URLSearchParams();
+  for (const chave of Object.keys(campos)) params.append("updateMask.fieldPaths", chave);
+  const token = await obterTokenFirestore(env);
+  const resp = await fetchComTimeout(
+    `${urlSacolaFirestore(aparelhoId)}?${params.toString()}`,
+    {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json; charset=utf-8",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ fields: codificarCamposFirestore(campos) }),
+    }
+  );
+  if (!resp.ok) throw erroComCodigo("firestore_indisponivel", 502);
+}
+
+async function apagarSacolaFirestore(aparelhoId, env) {
+  const token = await obterTokenFirestore(env);
+  const resp = await fetchComTimeout(urlSacolaFirestore(aparelhoId), {
+    method: "DELETE",
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!resp.ok && resp.status !== 404) throw erroComCodigo("firestore_indisponivel", 502);
+}
+
+// POST /sacola: registra/atualiza a sacola do aparelho (itens=0 apaga).
+async function handleSacola(request, env) {
+  if (request.method !== "POST")
+    return jsonResponse({ ok: false, erro: "metodo_nao_permitido" }, 405, { Allow: "POST" });
+  const invalido = validarPostNavegador(request);
+  if (invalido) return invalido;
+  const limite = limitarPorIp(request, "sacola", 60, 60 * 1000);
+  if (limite) return limite;
+  const { body, respostaErro } = await lerCorpoJson(request, MAX_BODY_BYTES);
+  if (respostaErro) return respostaErro;
+  const validacao = validarRegistroSacola(body);
+  if (!validacao.ok) return jsonResponse({ ok: false, erro: validacao.erro }, 400);
+  if (!parseContaServico(env))
+    return jsonResponse({ ok: false, erro: "indisponivel" }, 503);
+  const { aparelhoId, itens, totalCentavos } = validacao.dados;
+  try {
+    if (itens === 0) {
+      await apagarSacolaFirestore(aparelhoId, env);
+      return jsonResponse({ ok: true, registrada: false });
+    }
+    // Preserva o marcador do dia: montar outra sacola depois do aviso
+    // não gera segundo push no mesmo dia.
+    const anterior = await lerSacolaFirestore(aparelhoId, env).catch(() => null);
+    await gravarSacolaFirestore(aparelhoId, {
+      itens,
+      totalCentavos,
+      atualizadoEmMs: Date.now(),
+      avisadoEmMs: (anterior && Number(anterior.avisadoEmMs)) || 0,
+      ultimoAvisoData: (anterior && anterior.ultimoAvisoData) || "",
+    }, env);
+    return jsonResponse({ ok: true, registrada: true });
+  } catch (erro) {
+    console.log("sacola: registro falhou:", erro && erro.codigo);
+    return jsonResponse({ ok: false, erro: "indisponivel" }, 502);
+  }
+}
+
+// Cron: avisa sacolas abandonadas e limpa registros velhos.
+export async function processarSacolasAbandonadas(env, config, agoraMs = Date.now()) {
+  const vazio = { verificadas: 0, avisadas: 0, limpas: 0 };
+  if (!parseContaServico(env) || !config) return vazio;
+  let docs;
+  try {
+    const token = await obterTokenFirestore(env, agoraMs);
+    const resp = await fetchComTimeout(
+      `${FIRESTORE_DOCUMENTS_URL}/sacolas_abandonadas?pageSize=100`,
+      { headers: { Authorization: `Bearer ${token}` } }
+    );
+    if (resp.status === 404) return vazio;
+    if (!resp.ok) return vazio;
+    const dados = await resp.json().catch(() => ({}));
+    docs = Array.isArray(dados.documents) ? dados.documents : [];
+  } catch {
+    return vazio;
+  }
+  const agora = partesSaoPaulo(new Date(agoraMs));
+  let avisadas = 0, limpas = 0;
+  for (const doc of docs) {
+    const parsed = parseDocumentoFirestore(doc);
+    if (!parsed || !parsed.id) continue;
+    const sacola = parsed.dados;
+    const idade = agoraMs - (Number(sacola.atualizadoEmMs) || 0);
+    // Limpeza: vazia, velha demais ou já avisada há mais de 1 dia.
+    if (!(Number(sacola.itens) > 0) || idade > 24 * 60 * 60 * 1000) {
+      try { await apagarSacolaFirestore(parsed.id, env); limpas++; } catch {}
+      continue;
+    }
+    if (avisadas >= 20) continue;
+    if (!decidirAvisoSacola(sacola, config, agoraMs)) continue;
+    const r = await enviarPayloads(
+      montarPayloadsSacola(parsed.id, sacola, config), env);
+    if (r.ok) {
+      avisadas++;
+      try {
+        await gravarSacolaFirestore(parsed.id, {
+          avisadoEmMs: agoraMs, ultimoAvisoData: agora.dataISO,
+        }, env);
+      } catch {}
+    }
+  }
+  return { verificadas: docs.length, avisadas, limpas };
+}
+
 async function handleScheduled(event, env) {
   const agoraMs = event.scheduledTime || Date.now();
   // Push de horário e expiração do Pix são independentes: um falhar não
@@ -3282,6 +3489,14 @@ async function handleScheduled(event, env) {
     }
   } catch (erro) {
     console.log("push horario: erro inesperado:", erro && erro.message);
+  }
+  try {
+    const configSacola = await lerConfigLoja();
+    const sacolas = await processarSacolasAbandonadas(env, configSacola, agoraMs);
+    if (sacolas.avisadas || sacolas.limpas)
+      console.log(`sacola cron: ${sacolas.avisadas} aviso(s), ${sacolas.limpas} limpeza(s)`);
+  } catch (erro) {
+    console.log("sacola cron: erro inesperado:", erro && erro.message);
   }
   try {
     const valores = await corrigirValoresPedidosRecentes(env, agoraMs);
@@ -3684,6 +3899,7 @@ export default {
     if (caminhoBloqueado(url.pathname))
       return jsonResponse({ ok: false, erro: "rota_nao_encontrada" }, 404);
     if (url.pathname === "/notify") return handleNotify(request, env);
+    if (url.pathname === "/sacola") return handleSacola(request, env);
     if (url.pathname === "/pix/criar") return handlePixCriar(request, env);
     if (url.pathname === "/pix/webhook") return handlePixWebhook(request, env);
     if (url.pathname === "/pix/status") return handlePixStatus(request, env);

@@ -34,6 +34,7 @@ directory = "."
 binding = "ASSETS"
 run_worker_first = [
   "/notify",
+  "/sacola",
   "/pix/criar",
   "/pix/webhook",
   "/pix/status",

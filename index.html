@@ -1498,6 +1498,7 @@
      chama window.__casaDeepLink(url) se o app já estiver aberto. */
   function aplicarDestino(destino, pedidoId){
     if(destino === "inicio"){ showTab("inicio"); return; }
+    if(destino === "sacola"){ showTab("sacola"); return; }
     if(destino !== "pedido" && destino !== "chat") return;
     showTab("pedido");
     if(pedidoId) openOrderDetail(pedidoId);
@@ -1762,6 +1763,7 @@
     qty = Math.min(Math.max(0, Math.round(numSeguro(qty))), max);
     if(qty<=0) delete cart[key]; else cart[key]=qty;
     render();
+    registrarSacola();
   }
   function pruneCart(){
     for(var k in cart){
@@ -2927,6 +2929,43 @@
   window.__casaDoLancheOrderUpdate = renderMyOrder;
   /* ----- push OneSignal (fire-and-forget; a ponte AndroidPush só existe
      nos APKs — no navegador/PWA não faz nada e nunca trava o fluxo) ----- */
+  /* ----- sacola abandonada: registra a sacola do aparelho no servidor
+     (logado ou convidado; só contagem/total, sem dado pessoal) e grava
+     as tags sacola_id/sacola_ts. O Worker avisa 1x/dia após 30 min sem
+     finalizar, só com a loja aberta. Sacola vazia/pedido feito apaga. */
+  function aparelhoIdSacola(){
+    try {
+      var id = window.localStorage.getItem("casa_aparelho_id");
+      if(!id){
+        id = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() :
+          "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, function(c){
+            var r = Math.random()*16|0, v = c === "x" ? r : (r&0x3|0x8);
+            return v.toString(16);
+          });
+        window.localStorage.setItem("casa_aparelho_id", id);
+      }
+      return id;
+    } catch(e) { return ""; }
+  }
+  var sacolaRegistroTimer = null;
+  function registrarSacola(){
+    if(sacolaRegistroTimer) clearTimeout(sacolaRegistroTimer);
+    sacolaRegistroTimer = setTimeout(function(){
+      try {
+        var id = aparelhoIdSacola(); if(!id) return;
+        if(typeof window.AndroidPush !== "undefined" && window.AndroidPush &&
+           typeof window.AndroidPush.setTag === "function"){
+          window.AndroidPush.setTag("papel", "cliente");
+          window.AndroidPush.setTag("sacola_id", id);
+          window.AndroidPush.setTag("sacola_ts", String(Date.now()));
+        }
+        fetch("/sacola", {method:"POST",
+          headers:{"Content-Type":"application/json"},
+          body:JSON.stringify({aparelhoId:id, itens:count(),
+            totalCentavos:subtotal()}), keepalive:true}).catch(function(){});
+      } catch(e) {}
+    }, 1500);
+  }
   var pushTagUltima = {};
   function pushTagPedido(id){
     var gravar = function(){
@@ -2995,6 +3034,8 @@
           try { window.AndroidPush.optIn(); } catch(e2) {}
         window.AndroidPush.setTag("papel", "cliente");
         window.AndroidPush.setTag("toque", "1");
+        var sacId = aparelhoIdSacola();
+        if(sacId) window.AndroidPush.setTag("sacola_id", sacId);
         loadOrdersMeta().forEach(function(m){
           if(m && m.id){
             window.AndroidPush.setTag("pedido_id", String(m.id));
@@ -3347,7 +3388,7 @@
         return;
       }
       notifyPush({evento:"pedido_novo", pedidoId:res.id, numero:res.numero});
-      cart = {};
+      cart = {}; registrarSacola();
       render();
       renderMyOrder(Object.assign({}, order, {id:res.id, numero:res.numero}), true);
       showTab("pedido");
@@ -3638,7 +3679,7 @@
       if(pixCartPendingClear){
         // Cobrança gerada: a sacola virou este pedido.
         pixCartPendingClear = false;
-        cart = {};
+        cart = {}; registrarSacola();
         render();
       }
       startPixPoll();
@@ -3682,7 +3723,7 @@
     stopPixPoll();
     if(pixCartPendingClear){
       pixCartPendingClear = false;
-      cart = {};
+      cart = {}; registrarSacola();
       render();
     }
     closePixScreen(false);
