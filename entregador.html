@@ -918,6 +918,8 @@ function orderCard(o, opts = {}){
     const q = qtdSegura(it.qtd);
     return "• " + q + "x " + esc(it.nome || "") +
       (it.sabor ? " (" + esc(it.sabor) + ")" : "") +
+      (it.maionese === "caseira" ? " · Maionese caseira"
+        : it.maionese === "tradicional" ? " · Maionese tradicional" : "") +
       " — " + money(numSeguro(it.preco) * q);
   }).join("<br>");
   const badge = o.status === "saiu"
@@ -953,7 +955,7 @@ function orderCard(o, opts = {}){
 }
 let lastRenderSig = "";
 function render(){
-  const rsig = ($("returnStore").checked?"1":"0") + "|" + chatUnreadSig() + "|" + JSON.stringify(orders.map(o=>[o.id,o.status,o.numero,o.nome,o.endereco,o.latitude,o.longitude,o.total,o.valorSuspeito,o.trocoPara,o.pagamento,o.pagamentoStatus,o.pixValorPagoCentavos,(o.pixConfirmadoEm&&o.pixConfirmadoEm.toMillis?o.pixConfirmadoEm.toMillis():o.pixConfirmadoEm),(o.pagoEm&&o.pagoEm.toMillis?o.pagoEm.toMillis():o.pagoEm),o.observacao,o.entregadorEmail,o.aceiteOrdem,fotoSig(o),(o.itens||[]).map(i=>[i.nome,i.sabor,i.qtd,i.preco])]));
+  const rsig = ($("returnStore").checked?"1":"0") + "|" + chatUnreadSig() + "|" + JSON.stringify(orders.map(o=>[o.id,o.status,o.numero,o.nome,o.endereco,o.latitude,o.longitude,o.total,o.valorSuspeito,o.trocoPara,o.pagamento,o.pagamentoStatus,o.pixValorPagoCentavos,(o.pixConfirmadoEm&&o.pixConfirmadoEm.toMillis?o.pixConfirmadoEm.toMillis():o.pixConfirmadoEm),(o.pagoEm&&o.pagoEm.toMillis?o.pagoEm.toMillis():o.pagoEm),o.observacao,o.entregadorEmail,o.aceiteOrdem,fotoSig(o),(o.itens||[]).map(i=>[i.nome,i.sabor,i.maionese,i.qtd,i.preco])]));
   $("connStatus").textContent = ordersSync || "🟡 conectando…";
   if (rsig === lastRenderSig) return;
   lastRenderSig = rsig;

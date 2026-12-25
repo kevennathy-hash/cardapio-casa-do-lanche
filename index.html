@@ -1305,7 +1305,22 @@
       FEE = CONFIG.deliveryFee;
     }
   } catch(e) {}
-  var cart = {}; // "id|sabor" -> qty (sabor vazio quando não há sabores)
+  var cart = {}; // "id|sabor|maionese" -> qty (vazios quando não se aplicam)
+  // Maionese: escolha obrigatória SÓ nos lanches que levam maionese
+  // (hambúrguer, cachorro-quente e futuros do tipo). Bebida/suco/
+  // macarronada/batata nunca pedem. Sem custo, não muda o preço.
+  function temMaionese(p){
+    if(!p || p.cat !== "lanches") return false;
+    var nome = normalizeText(p.name || "");
+    if(/macarronada|batata|suco|refrigerante|bebida/.test(nome)) return false;
+    if(p.id === "hamburguer" || p.id === "cachorro-quente") return true;
+    return /hamburg|cachorro|sanduiche|lanche|x-burguer|xburguer/.test(nome) ||
+      normalizeText(p.desc || "").indexOf("maionese") >= 0;
+  }
+  function maioneseLabel(v){
+    return v === "caseira" ? "Maionese caseira"
+      : v === "tradicional" ? "Maionese tradicional" : "";
+  }
   var FAV_KEY = "casaDoLancheFavoritos";
   var favorites = {};
   try { (JSON.parse(window.localStorage.getItem(FAV_KEY) || "[]") || []).forEach(function(id){ favorites[id]=true; }); } catch(e) {}
@@ -1678,6 +1693,13 @@
             p.flavors.map(function(f){ return "<option value='"+esc(f)+"'>"+esc(f)+"</option>"; }).join("") +
             "</select>"
           : "") +
+        (temMaionese(p)
+          ? "<select class='flavor' data-maionese='"+pid+"' aria-label='Escolha a maionese de "+esc(p.name)+"'" + (sold?" disabled":"") + ">" +
+            "<option value=''>Maionese: caseira ou tradicional?</option>" +
+            "<option value='caseira'>Maionese caseira</option>" +
+            "<option value='tradicional'>Maionese tradicional</option>" +
+            "</select>"
+          : "") +
         "<div class='foot'><span class='price'>"+money(p.price)+"</span>" +
           "<button class='add' data-add='"+pid+"' aria-label='Adicionar "+esc(p.name)+" à sacola'>Adicionar</button>" +
           "<span class='stepper hidden' data-stepper='"+pid+"'>" +
@@ -1740,8 +1762,11 @@
 
   /* ----- cart logic ----- */
   function keyId(k){ return k.split("|")[0]; }
-  function keyFlavor(k){ var i=k.indexOf("|"); return i<0?"":k.slice(i+1); }
-  function cartKey(id, flavor){ return id + "|" + (flavor||""); }
+  function keyFlavor(k){ var p=k.split("|"); return p.length>1?p[1]:""; }
+  function keyMaionese(k){ var p=k.split("|"); return p.length>2?p[2]:""; }
+  function cartKey(id, flavor, maionese){
+    return id + "|" + (flavor||"") + "|" + (maionese||"");
+  }
   function qtyOfProduct(id){ var n=0; for(var k in cart) if(keyId(k)===id) n+=cart[k]; return n; }
   function isSoldOut(p){ return p.active===false || p.stock===0; }
   function count(){ var n=0; for(var k in cart) n+=cart[k]; return n; }
@@ -1770,6 +1795,10 @@
       var p = byId[keyId(k)];
       if(!p || isSoldOut(p)){ delete cart[k]; continue; }
       if(p.flavors && p.flavors.length && p.flavors.indexOf(keyFlavor(k))<0) delete cart[k];
+      // Lanche sem a escolha (sacola antiga) ou item sem maionese com
+      // escolha gravada: sai da sacola, cliente adiciona de novo escolhendo.
+      var km = keyMaionese(k);
+      if(temMaionese(p) ? (km!=="caseira" && km!=="tradicional") : km) delete cart[k];
     }
     PRODUCTS.forEach(function(p){
       if(p.stock==null) return;
@@ -1788,7 +1817,7 @@
     // menu steppers
     PRODUCTS.forEach(function(p){
       var q = qtyOfProduct(p.id);
-      var hasFlavors = !!(p.flavors && p.flavors.length);
+      var hasFlavors = !!((p.flavors && p.flavors.length) || temMaionese(p));
       var sold = isSoldOut(p);
       var atStock = p.stock!=null && q>=p.stock;
       menu.querySelectorAll("[data-add='"+selAttr(p.id)+"']").forEach(function(addBtn){
@@ -1818,8 +1847,9 @@
       return ia-ib || a.localeCompare(b);
     }).forEach(function(k){
       var p = byId[keyId(k)]; if(!p) return;
-      var q = cart[k], flavor = keyFlavor(k);
-      var label = p.name + (flavor ? " ("+flavor+")" : "");
+      var q = cart[k], flavor = keyFlavor(k), maio = maioneseLabel(keyMaionese(k));
+      var label = p.name + (flavor ? " ("+flavor+")" : "") +
+        (maio ? " · " + maio : "");
       var atStock = p.stock!=null && qtyOfProduct(p.id)>=p.stock;
       lines +=
       "<div class='line'>" +
@@ -1925,7 +1955,15 @@
         sel.addEventListener("change", function(){ sel.classList.remove("err"); }, {once:true});
         return;
       }
-      var key = cartKey(pid, flavor);
+      var selM = card ? card.querySelector("[data-maionese='"+selAttr(pid)+"']")
+                      : menu.querySelector("[data-maionese='"+selAttr(pid)+"']");
+      var maionese = selM ? selM.value : "";
+      if(prod && temMaionese(prod) && maionese!=="caseira" && maionese!=="tradicional"){
+        if(selM){ selM.classList.add("err"); selM.focus();
+          selM.addEventListener("change", function(){ selM.classList.remove("err"); }, {once:true}); }
+        return;
+      }
+      var key = cartKey(pid, flavor, temMaionese(prod) ? maionese : "");
       setQty(key, (cart[key]||0)+1);
     }
     else if(t.hasAttribute("data-inc")){ var i=t.getAttribute("data-inc"); setQty(i,(cart[i]||0)+1); }
@@ -2850,6 +2888,7 @@
       var q = qtdSegura(it.qtd);
       return "<div class='sum-line'><div>" + esc(it.nome || "") +
         (it.sabor ? " (" + esc(it.sabor) + ")" : "") +
+        (maioneseLabel(it.maionese) ? " · " + maioneseLabel(it.maionese) : "") +
         "<div class='q'>" + q + (q===1 ? " unidade" : " unidades") + "</div></div>" +
         "<b>" + money(numSeguro(it.preco) * q) + "</b></div>";
     }).join("");
@@ -3125,7 +3164,8 @@
       return ia-ib || a.localeCompare(b);
     }).map(function(k){
       var p = byId[keyId(k)];
-      return {id:p.id, nome:p.name, qtd:cart[k], preco:p.price, sabor:keyFlavor(k) || ""};
+      return {id:p.id, nome:p.name, qtd:cart[k], preco:p.price,
+              sabor:keyFlavor(k) || "", maionese:keyMaionese(k) || ""};
     });
     var pagamento = selectedPagamento();
     return {name:name, addr:addr, obs:obs, isDelivery:isDelivery,
@@ -3167,6 +3207,7 @@
     lines.push("*Pedido*");
     d.itens.forEach(function(it){
       lines.push("• " + it.qtd + "x " + it.nome + (it.sabor ? " ("+it.sabor+")" : "") +
+        (maioneseLabel(it.maionese) ? " · " + maioneseLabel(it.maionese) : "") +
         " — " + money(it.preco*it.qtd));
     });
     lines.push("");
@@ -3273,7 +3314,9 @@
       return {id:String(it.id || ""), nome:String(it.nome || ""),
               qtd:Math.max(1, Math.min(MAX_QTD_ITEM, Math.round(Number(it.qtd) || 1))),
               preco:Math.round(Number(it.preco) || 0),
-              sabor:String(it.sabor || "")};
+              sabor:String(it.sabor || ""),
+              maionese:(it.maionese==="caseira"||it.maionese==="tradicional")
+                ? it.maionese : ""};
     });
     sendingOrder = true;
     $("finishBtn").disabled = true;
@@ -3462,12 +3505,16 @@
       return;
     }
     if(err && (err.code === "item_esgotado" || err.code === "item_inexistente" ||
-               err.code === "sabor_invalido" || err.code === "abaixo_minimo")){
+               err.code === "sabor_invalido" || err.code === "maionese_invalida" ||
+               err.code === "abaixo_minimo")){
       el.innerHTML = err.code === "abaixo_minimo"
         ? "O pedido ficou abaixo do mínimo para entrega (" +
           money(err.minimo || CONFIG.minOrder) + "). Adicione mais um item ou escolha retirada."
-        : "Um item da sacola esgotou ou mudou no cardápio. " +
-          "Confira a sacola e tente de novo.";
+        : err.code === "maionese_invalida"
+          ? "Escolha a maionese do lanche (caseira ou tradicional) " +
+            "e tente de novo — sua sacola continua montada."
+          : "Um item da sacola esgotou ou mudou no cardápio. " +
+            "Confira a sacola e tente de novo.";
       el.classList.remove("hidden");
       el.scrollIntoView({behavior:"smooth", block:"center"});
       return;

@@ -1536,7 +1536,8 @@ async function conferirValoresAntesDoPix(pedidoId, pedido, updateTime, env, agor
     pedido.itens,
     pedido.tipo === "retirada" ? "retirada" : "entrega",
     cardapio.produtos,
-    cardapio.config
+    cardapio.config,
+    { maioneseOpcional: true }
   );
   if (!valores.ok) throw erroComCodigo("valores_nao_conferidos", 422);
   if (pedido.pagamentoId && valores.total !== Math.round(Number(pedido.total) || 0)) {
@@ -2001,7 +2002,22 @@ const QTD_TOTAL_MAX = 200; // unidades somadas no pedido
 // Recalcula os itens com os preços oficiais. produtos: mapa id -> dados do
 // documento em cardapio_produtos. Retorna {ok, itens, subtotal} ou
 // {ok:false, erro, produtoId}.
-export function recalcularItensPedido(itensRaw, produtos) {
+// Maionese: escolha obrigatória SÓ nos lanches que levam maionese
+// (hambúrguer, cachorro-quente e futuros lanches do tipo). Bebida, suco,
+// macarronada e batata NUNCA pedem maionese. Sem custo: não muda o preço.
+export function produtoTemMaionese(produto, id) {
+  if (!produto || produto.cat !== "lanches") return false;
+  const nome = String(produto.name || "").toLowerCase()
+    .normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  const desc = String(produto.desc || "").toLowerCase();
+  if (/macarronada|batata|suco|refrigerante|bebida/.test(nome)) return false;
+  if (id === "hamburguer" || id === "cachorro-quente") return true;
+  return /hamburg|cachorro|sanduiche|lanche|x-burguer|xburguer/.test(nome) ||
+    desc.includes("maionese");
+}
+export const MAIONESES = ["caseira", "tradicional"];
+
+export function recalcularItensPedido(itensRaw, produtos, opts) {
   if (!Array.isArray(itensRaw) || !itensRaw.length || itensRaw.length > 50)
     return { ok: false, erro: "itens_invalidos" };
   const qtdPorProduto = {};
@@ -2024,6 +2040,18 @@ export function recalcularItensPedido(itensRaw, produtos) {
     if (sabores.length) {
       if (!sabores.includes(sabor)) return { ok: false, erro: "sabor_invalido", produtoId: id };
     } else sabor = "";
+    // opts.maioneseOpcional: conferência de pedido antigo/fallback (cron,
+    // pré-Pix) não pode travar por falta da escolha nova; a criação pelo
+    // /pedido/criar é estrita. Valor inválido nunca é gravado.
+    let maionese = typeof bruto.maionese === "string"
+      ? bruto.maionese.trim().toLowerCase() : "";
+    if (produtoTemMaionese(produto, id)) {
+      if (!MAIONESES.includes(maionese)) {
+        if (!(opts && opts.maioneseOpcional))
+          return { ok: false, erro: "maionese_invalida", produtoId: id };
+        maionese = "";
+      }
+    } else maionese = "";
     const preco = Math.round(Number(produto.price));
     // Preço 0 ou absurdo é cadastro errado: não vende de graça nem cobra
     // fortuna — a loja corrige o preço no Admin.
@@ -2043,6 +2071,7 @@ export function recalcularItensPedido(itensRaw, produtos) {
       qtd,
       preco,
       sabor,
+      maionese,
     });
     subtotal += preco * qtd;
   }
@@ -2051,8 +2080,8 @@ export function recalcularItensPedido(itensRaw, produtos) {
 
 // Valores oficiais a partir dos itens recalculados + config da loja.
 // Retirada não paga taxa nem tem pedido mínimo.
-export function recalcularValoresPedido(itensRaw, tipo, produtos, config) {
-  const recalc = recalcularItensPedido(itensRaw, produtos);
+export function recalcularValoresPedido(itensRaw, tipo, produtos, config, opts) {
+  const recalc = recalcularItensPedido(itensRaw, produtos, opts);
   if (!recalc.ok) return recalc;
   const entrega = tipo === "entrega";
   const taxa = entrega ? Math.max(0, Math.round(Number(config.deliveryFee) || 0)) : 0;
@@ -2720,7 +2749,8 @@ export async function corrigirValoresPedidosRecentes(env, agoraMs = Date.now()) 
         dados.itens,
         dados.tipo === "retirada" ? "retirada" : "entrega",
         cardapio.produtos,
-        cardapio.config
+        cardapio.config,
+        { maioneseOpcional: true }
       );
       const divergente =
         !valores.ok ||

@@ -1468,7 +1468,7 @@ function updateFilterCounts(){
 }
 let lastOrdersSig = "";
 function renderOrders(){
-  const osig = orderFilter + "|" + ordersSync + "|" + chatUnreadSig() + "|" + JSON.stringify(orders.map(o=>[o.id,o.status,o.numero,o.nome,o.endereco,o.latitude,o.longitude,o.total,o.valorSuspeito,o.valorValidado,o.trocoPara,o.tipo,o.pagamento,o.pagamentoStatus,o.pixValorPagoCentavos,o.pixPagadorNome,o.pixPagamentoId,o.pagamentoId,(o.pixConfirmadoEm&&o.pixConfirmadoEm.toMillis?o.pixConfirmadoEm.toMillis():o.pixConfirmadoEm),(o.pagoEm&&o.pagoEm.toMillis?o.pagoEm.toMillis():o.pagoEm),o.motivoRecusa,o.entregadorEmail,fotoSig(o),(o.itens||[]).map(i=>[i.nome,i.sabor,i.qtd,i.preco])]));
+  const osig = orderFilter + "|" + ordersSync + "|" + chatUnreadSig() + "|" + JSON.stringify(orders.map(o=>[o.id,o.status,o.numero,o.nome,o.endereco,o.latitude,o.longitude,o.total,o.valorSuspeito,o.valorValidado,o.trocoPara,o.tipo,o.pagamento,o.pagamentoStatus,o.pixValorPagoCentavos,o.pixPagadorNome,o.pixPagamentoId,o.pagamentoId,(o.pixConfirmadoEm&&o.pixConfirmadoEm.toMillis?o.pixConfirmadoEm.toMillis():o.pixConfirmadoEm),(o.pagoEm&&o.pagoEm.toMillis?o.pagoEm.toMillis():o.pagoEm),o.motivoRecusa,o.entregadorEmail,fotoSig(o),(o.itens||[]).map(i=>[i.nome,i.sabor,i.maionese,i.qtd,i.preco])]));
   updateFilterCounts();
   if (osig === lastOrdersSig) return;
   lastOrdersSig = osig;
@@ -1489,6 +1489,8 @@ function renderOrders(){
       const q = qtdSegura(it.qtd);
       return "<div class='order-item'><span class='q'>" + q + "x</span><span class='n'>" +
       esc(it.nome || "") + (it.sabor ? " (" + esc(it.sabor) + ")" : "") +
+      (it.maionese === "caseira" ? " · Maionese caseira"
+        : it.maionese === "tradicional" ? " · Maionese tradicional" : "") +
       "</span><span class='v'>" + money(numSeguro(it.preco) * q) + "</span></div>";
     }).join("");
     const status = orderStatus(o);
@@ -1520,7 +1522,6 @@ function renderOrders(){
         ${o.tipo !== "retirada" && o.endereco ? "<br>📍 " + esc(o.endereco) : ""}
         ${o.tipo !== "retirada" && (gpsValido(o) || o.endereco)
           ? `<br><a href="https://www.google.com/maps/dir/?api=1&travelmode=driving&origin=${encodeURIComponent("-3.72982,-44.22652")}&destination=${encodeURIComponent(gpsValido(o) ? gpsValido(o).lat + "," + gpsValido(o).lng : (String(o.endereco).toLowerCase().includes("pirapemas") ? o.endereco : o.endereco + ", Pirapemas - MA, Brasil"))}" target="_blank" rel="noopener" style="color:var(--green,#128c4a);font-weight:800">🗺 Ver no mapa (Google Maps)${gpsValido(o) ? " — GPS do cliente" : " — endereço digitado"}</a>`
-          : ""}" target="_blank" rel="noopener" style="color:var(--green,#128c4a);font-weight:800">📍 Localização GPS enviada — abrir no Maps</a>`
           : ""}
         ${o.observacao ? "<br>📝 " + esc(o.observacao) : ""}
         ${status === "recusado" && o.motivoRecusa ? "<br>Motivo: " + esc(o.motivoRecusa) : ""}</div></div>
@@ -1569,6 +1570,8 @@ function comandaTexto(o){
     partes.push(q + "x " + ((it && it.nome) || "") +
       (it && it.sabor ? " (" + it.sabor + ")" : "") +
       "  " + money(numSeguro(it && it.preco) * q));
+    if (it && (it.maionese === "caseira" || it.maionese === "tradicional"))
+      partes.push("   Maionese: " + it.maionese);
     const obsItem = it && (it.observacao || it.obs);
     if (obsItem) partes.push("   Obs: " + obsItem);
   }
@@ -1641,7 +1644,7 @@ function imprimirComanda(texto, o){
     "<style>@page{size:80mm auto;margin:4mm}body{margin:0;color:#000;background:#fff}" +
     "pre{font:13px/1.45 ui-monospace,Menlo,Consolas,monospace;white-space:pre-wrap;" +
     "width:72mm;margin:0 auto}</style></head><body><pre>" +
-    esc(texto) + "</pre><script>window.onload=function(){window.print()}<\/script><script>if(navigator.clearAppBadge)navigator.clearAppBadge().catch(function(){});</script></body></html>");
+    esc(texto) + "</pre><script>window.onload=function(){window.print()}<\/script></body></html>");
   janela.document.close();
 }
 async function changeOrderStatus(id, status){
