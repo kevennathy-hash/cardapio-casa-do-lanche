@@ -1518,8 +1518,9 @@ function renderOrders(){
         <div><div class="cname">${esc(o.nome || "Cliente")}</div>
         <div class="order-meta">${o.tipo === "retirada" ? "🏪 Retirada no local" : "🛵 Entrega"} · ${fmtWhen(o.criadoEm)}
         ${o.tipo !== "retirada" && o.endereco ? "<br>📍 " + esc(o.endereco) : ""}
-        ${o.tipo !== "retirada" && gpsValido(o)
-          ? `<br><a href="https://www.google.com/maps/dir/?api=1&travelmode=driving&destination=${encodeURIComponent(gpsValido(o).lat + "," + gpsValido(o).lng)}" target="_blank" rel="noopener" style="color:var(--green,#128c4a);font-weight:800">📍 Localização GPS enviada — abrir no Maps</a>`
+        ${o.tipo !== "retirada" && (gpsValido(o) || o.endereco)
+          ? `<br><a href="https://www.google.com/maps/dir/?api=1&travelmode=driving&origin=${encodeURIComponent("-3.72982,-44.22652")}&destination=${encodeURIComponent(gpsValido(o) ? gpsValido(o).lat + "," + gpsValido(o).lng : (String(o.endereco).toLowerCase().includes("pirapemas") ? o.endereco : o.endereco + ", Pirapemas - MA, Brasil"))}" target="_blank" rel="noopener" style="color:var(--green,#128c4a);font-weight:800">🗺 Ver no mapa (Google Maps)${gpsValido(o) ? " — GPS do cliente" : " — endereço digitado"}</a>`
+          : ""}" target="_blank" rel="noopener" style="color:var(--green,#128c4a);font-weight:800">📍 Localização GPS enviada — abrir no Maps</a>`
           : ""}
         ${o.observacao ? "<br>📝 " + esc(o.observacao) : ""}
         ${status === "recusado" && o.motivoRecusa ? "<br>Motivo: " + esc(o.motivoRecusa) : ""}</div></div>
@@ -1640,7 +1641,7 @@ function imprimirComanda(texto, o){
     "<style>@page{size:80mm auto;margin:4mm}body{margin:0;color:#000;background:#fff}" +
     "pre{font:13px/1.45 ui-monospace,Menlo,Consolas,monospace;white-space:pre-wrap;" +
     "width:72mm;margin:0 auto}</style></head><body><pre>" +
-    esc(texto) + "</pre><script>window.onload=function(){window.print()}<\/script></body></html>");
+    esc(texto) + "</pre><script>window.onload=function(){window.print()}<\/script><script>if(navigator.clearAppBadge)navigator.clearAppBadge().catch(function(){});</script></body></html>");
   janela.document.close();
 }
 async function changeOrderStatus(id, status){
@@ -1832,5 +1833,5 @@ try {
     else window.addEventListener("load", function(){ setTimeout(checar, 1500); });
   })();
 </script>
-</body>
+<script>if(navigator.clearAppBadge)navigator.clearAppBadge().catch(function(){});</script></body>
 </html>

@@ -2144,6 +2144,24 @@
       if(prof){ prof.className = "gps-status hidden"; prof.textContent = ""; }
     }
   }
+  function preencherEnderecoGps(){
+    storeProfile($("custName").value.trim(), $("custAddr").value.trim(), gpsLocation);
+    if(!gpsLocation || $("custAddr").value.trim()) return;
+    fetch("https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=" +
+      gpsLocation.lat + "&lon=" + gpsLocation.lng)
+      .then(function(r){ return r.json(); })
+      .then(function(j){
+        var a = j && j.address; if(!a) return;
+        var rua = a.road || a.pedestrian || "";
+        var num = a.house_number ? ", " + a.house_number : "";
+        var bairro = a.suburb || a.neighbourhood || "";
+        var end = (rua + num + (bairro ? " - " + bairro : "")).trim();
+        if(end && !$("custAddr").value.trim()){
+          $("custAddr").value = end;
+          storeProfile($("custName").value.trim(), end, gpsLocation);
+        }
+      }).catch(function(){});
+  }
   function captureGps(){
     var btn = $("gpsBtn"), el = $("gpsStatus");
     if(!navigator.geolocation){
@@ -2164,12 +2182,34 @@
         return;
       }
       $("fAddr").classList.remove("invalid");
-      storeProfile($("custName").value.trim(), $("custAddr").value.trim(), gpsLocation);
+      preencherEnderecoGps();
       renderGpsStatus();
     }, function(err){
       btn.disabled = false;
       btn.textContent = "📍 Usar minha localização";
       el.className = "gps-status err";
+      if(err && err.code !== 1 && !captureGps._retry){
+        // GPS preciso falhou (timeout/indisponivel): tenta pela rede
+        captureGps._retry = true;
+        navigator.geolocation.getCurrentPosition(function(pos){
+          captureGps._retry = false;
+          btn.disabled = false;
+          btn.textContent = "📍 Usar minha localização";
+          gpsLocation = validGps({lat:pos.coords.latitude,
+            lng:pos.coords.longitude, acc:pos.coords.accuracy});
+          if(gpsLocation){ preencherEnderecoGps(); renderGpsStatus(); }
+          else { el.className = "gps-status err";
+            el.textContent = "Não consegui pegar sua localização agora. Tente de novo ou digite o endereço."; }
+        }, function(){
+          captureGps._retry = false;
+          btn.disabled = false;
+          btn.textContent = "📍 Usar minha localização";
+          el.className = "gps-status err";
+          el.textContent = "Não consegui pegar sua localização agora (GPS desligado ou sem sinal). Ligue a localização do celular, tente de novo ou digite o endereço.";
+        }, {enableHighAccuracy:false, timeout:15000, maximumAge:60000});
+        return;
+      }
+      captureGps._retry = false;
       el.textContent = err && err.code === 1
         ? "Permissão de localização negada. Ative a localização do aparelho para o app, ou digite o endereço."
         : "Não consegui pegar sua localização agora. Tente de novo ou digite o endereço.";
@@ -4547,5 +4587,5 @@
     else window.addEventListener("load", function(){ setTimeout(checar, 1500); });
   })();
 </script>
-</body>
+<script>if(navigator.clearAppBadge)navigator.clearAppBadge().catch(function(){});</script></body>
 </html>
