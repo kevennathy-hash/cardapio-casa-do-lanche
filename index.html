@@ -2322,6 +2322,10 @@
       prefillFromCliente(dados);
     }
     renderGoogleAuth();
+    // Login/logout Google nao mexe no OneSignal (sem external id no
+    // cliente), mas reafirma papel/toque/pedidos neste aparelho.
+    if(window.__casaDoLanchePushRegistrar)
+      window.__casaDoLanchePushRegistrar(true);
   };
   window.__casaDoLancheMostrarCompletarCadastro = function(prefill){
     if(!clienteGoogle) return;
@@ -2947,6 +2951,8 @@
       try {
         if(typeof window.AndroidPush === "undefined" || !window.AndroidPush ||
            typeof window.AndroidPush.setTag !== "function") return;
+        if(typeof window.AndroidPush.optIn === "function")
+          try { window.AndroidPush.optIn(); } catch(e2) {}
         window.AndroidPush.setTag("papel", "cliente");
         window.AndroidPush.setTag("toque", "1");
         loadOrdersMeta().forEach(function(m){
