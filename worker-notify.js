@@ -3063,15 +3063,15 @@ async function enviarPayloads(payloads, env) {
 }
 
 // ---------------------------------------------------------------------------
-// Chat temporário por pedido: mensagens vivem em
-// pedidos/{id}/mensagens. A interface só mostra o chat durante o pedido e
-// por 24h depois de finalizado; a limpeza de verdade apaga as mensagens de
-// pedidos finalizados há mais de 7 dias, no cron, usando a conta de
-// serviço (que ignora as regras). Sem o segredo FIREBASE_SERVICE_ACCOUNT_JSON
-// nada é apagado — o chat apenas some da interface.
+// Limpeza de pedidos antigos (prazo escolhido pelo Keven em 2026-12-25:
+// 2 dias). Pedido finalizado (entregue/recusado/cancelado) há mais de
+// 2 dias é apagado do banco pelo cron, junto com as mensagens do chat
+// (foto/comprovante vivem no próprio documento do pedido). Pedido ativo
+// e Pix pendente NUNCA são apagados. Conta de serviço ignora as regras;
+// sem o segredo FIREBASE_SERVICE_ACCOUNT_JSON nada é apagado.
 // ---------------------------------------------------------------------------
 
-const CHAT_LIMPEZA_APOS_MS = 7 * 24 * 60 * 60 * 1000;
+const PEDIDO_LIMPEZA_APOS_MS = 2 * 24 * 60 * 60 * 1000;
 const STATUS_FINAIS = new Set(["entregue", "recusado", "cancelado"]);
 
 // Instante em que o pedido finalizou (ms), a partir dos campos gravados.
@@ -3094,12 +3094,21 @@ export function finalizadoEmMs(pedido) {
   );
 }
 
-// Decide se as mensagens deste pedido já podem ser apagadas. Pura/testável.
-export function decidirLimpezaChat(pedido, agoraMs = Date.now()) {
+// Decide se o pedido finalizado já pode ser apagado (2 dias). Pura/testável.
+// Travas: só status final; Pix ainda pendente/divergente segura; pedido
+// recusado/cancelado com estoque ainda descontado espera a devolução do
+// cron de estoque (apagar antes perderia a devolução).
+export function decidirLimpezaPedido(pedido, agoraMs = Date.now()) {
   if (!pedido || !STATUS_FINAIS.has(pedido.status)) return false;
+  if (["pendente", "divergente"].includes(pedido.pagamentoStatus))
+    return false;
+  if (["recusado", "cancelado"].includes(pedido.status)
+      && pedido.estoqueBaixado === true
+      && pedido.estoqueDevolvido !== true) return false;
   const fim = finalizadoEmMs(pedido);
-  return fim > 0 && agoraMs - fim > CHAT_LIMPEZA_APOS_MS;
+  return fim > 0 && agoraMs - fim > PEDIDO_LIMPEZA_APOS_MS;
 }
+export const decidirLimpezaChat = decidirLimpezaPedido;
 
 async function consultarPedidosFinalizados(env) {
   // Paginado e do mais antigo para o mais novo: finalizado antigo não fica
@@ -3142,34 +3151,38 @@ async function apagarMensagensDoPedido(pedidoId, env) {
   return apagadas;
 }
 
-// Cron (1x por hora basta): apaga mensagens de pedidos finalizados há
-// mais de 7 dias. Sem conta de serviço, pula sem quebrar nada.
-export async function limparChatsAntigos(env, agoraMs = Date.now()) {
-  if (!parseContaServico(env)) return { verificados: 0, pedidosLimpos: 0, mensagensApagadas: 0 };
+// Cron (1x por hora basta): apaga pedidos finalizados há mais de 2 dias
+// (documento + mensagens). Teto por ciclo; sem conta de serviço, pula.
+export async function limparPedidosAntigos(env, agoraMs = Date.now()) {
+  const vazio = { verificados: 0, pedidosApagados: 0, mensagensApagadas: 0 };
+  if (!parseContaServico(env)) return vazio;
   let pedidos;
   try {
     pedidos = await consultarPedidosFinalizados(env);
   } catch (erro) {
-    console.log("chat cron: consulta de pedidos falhou:", erro && erro.codigo);
-    return { verificados: 0, pedidosLimpos: 0, mensagensApagadas: 0 };
+    console.log("limpeza cron: consulta de pedidos falhou:", erro && erro.codigo);
+    return vazio;
   }
-  let pedidosLimpos = 0;
+  let pedidosApagados = 0;
   let mensagensApagadas = 0;
   for (const { id, dados } of pedidos) {
-    if (pedidosLimpos >= 10) break; // teto por ciclo; o resto vai no próximo
-    if (!decidirLimpezaChat(dados, agoraMs)) continue;
+    if (pedidosApagados >= 20) break;
+    if (!decidirLimpezaPedido(dados, agoraMs)) continue;
     try {
-      const n = await apagarMensagensDoPedido(id, env);
-      if (n > 0) {
-        pedidosLimpos++;
-        mensagensApagadas += n;
-      }
+      mensagensApagadas += await apagarMensagensDoPedido(id, env);
+      const token = await obterTokenFirestore(env);
+      const del = await fetchComTimeout(urlPedidoFirestore(id), {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (del.ok || del.status === 404) pedidosApagados++;
     } catch (erro) {
-      console.log(`chat cron: erro no pedido ${id}:`, erro && erro.codigo);
+      console.log(`limpeza cron: erro no pedido ${id}:`, erro && erro.codigo);
     }
   }
-  return { verificados: pedidos.length, pedidosLimpos, mensagensApagadas };
+  return { verificados: pedidos.length, pedidosApagados, mensagensApagadas };
 }
+export const limparChatsAntigos = limparPedidosAntigos;
 
 // Lê a config da loja. Documento ausente (404) -> padrões; erro de rede/
 // servidor -> null (não envia nada neste ciclo, tenta no próximo).
@@ -3295,17 +3308,17 @@ async function handleScheduled(event, env) {
   } catch (erro) {
     console.log("pix cron: erro inesperado:", erro && erro.message);
   }
-  // Limpeza do chat temporário: 1x por hora (primeiro ciclo da hora).
+  // Limpeza de pedidos finalizados há mais de 2 dias: 1x por hora.
   try {
     if (agoraMs % (60 * 60 * 1000) < 5 * 60 * 1000) {
-      const limpeza = await limparChatsAntigos(env, agoraMs);
-      if (limpeza.mensagensApagadas)
+      const limpeza = await limparPedidosAntigos(env, agoraMs);
+      if (limpeza.pedidosApagados)
         console.log(
-          `chat cron: ${limpeza.mensagensApagadas} mensagem(ns) apagada(s) de ${limpeza.pedidosLimpos} pedido(s)`
+          `limpeza cron: ${limpeza.pedidosApagados} pedido(s) apagado(s), ${limpeza.mensagensApagadas} mensagem(ns)`
         );
     }
   } catch (erro) {
-    console.log("chat cron: erro inesperado:", erro && erro.message);
+    console.log("limpeza cron: erro inesperado:", erro && erro.message);
   }
 }
 
