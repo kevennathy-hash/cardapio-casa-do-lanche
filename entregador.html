@@ -325,7 +325,7 @@
         <h2 style="margin-top:0">🧭 Minha rota</h2>
         <div class="hint" id="routeInfo">Aceite os pedidos prontos na aba Entregas, um por um.
           A rota monta sozinha: <b>A</b> = Casa do Lanche, depois <b>B, C, D…</b>
-          nos endereços, na ordem que você aceitou.</div>
+          nos endereços, do mais perto para o mais longe.</div>
         <label class="check">
           <input type="checkbox" id="returnStore" />
           Voltar para a Casa do Lanche no fim da rota
@@ -428,6 +428,8 @@ const readErrText = (err, oque) => err && err.code === "permission-denied"
 let ordersSync = "";
 // Nome oficial da rua (apelidada Rua da Piçarra) — é o que o Maps reconhece.
 const STORE_ADDRESS = "Rua Wilson Ribeiro, 181, Centro, Pirapemas-MA";
+const STORE_MAPS_ADDRESS = STORE_ADDRESS + ", Brasil";
+const STORE_LAT = -3.72982, STORE_LNG = -44.22652;
 
 const $ = id => document.getElementById(id);
 const msg = $("msg");
@@ -848,12 +850,44 @@ function orderStop(o){
   return String(o.endereco || "").trim();
 }
 function mapsAddress(addr){
-  // Cliente costuma digitar só rua e número; sem cidade o Maps pode não
-  // encontrar a rua (ou achar em outra cidade) e falhar ao traçar a rota.
-  const clean = String(addr || "").trim().replace(/[,;\s]+$/, "");
+  // Cliente costuma digitar só rua e número; sem cidade/estado/país o
+  // Maps pode não encontrar a rua (ou achar em outra cidade) e falhar
+  // ao traçar a rota. Endereço completo: rua, bairro, Pirapemas-MA, Brasil.
+  let clean = String(addr || "").trim().replace(/[,;\s]+$/, "");
   if (!clean) return clean;
   if (/^-?\d+(\.\d+)?,-?\d+(\.\d+)?$/.test(clean)) return clean; // coordenada GPS
-  return /pirapemas/i.test(clean) ? clean : clean + ", Pirapemas-MA";
+  if (!/pirapemas/i.test(clean)) clean += ", Pirapemas - MA";
+  if (!/brasil/i.test(clean)) clean += ", Brasil";
+  return clean;
+}
+function distanciaM(lat1, lng1, lat2, lng2){
+  const rad = Math.PI / 180, R = 6371000;
+  const dLat = (lat2 - lat1) * rad, dLng = (lng2 - lng1) * rad;
+  const h = Math.sin(dLat/2)**2 +
+    Math.cos(lat1*rad) * Math.cos(lat2*rad) * Math.sin(dLng/2)**2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+function ordenarRota(lista){
+  // Mais perto primeiro (vizinho mais próximo a partir da loja) entre
+  // os pedidos com GPS; sem GPS vai para o fim, na ordem aceita — a
+  // rota no Google Maps usa o endereço digitado dessas paradas.
+  const comGps = lista.filter(o => gpsValido(o));
+  const semGps = lista.filter(o => !gpsValido(o));
+  const ordenada = [];
+  let lat = STORE_LAT, lng = STORE_LNG;
+  while (comGps.length) {
+    let melhor = 0, melhorDist = Infinity;
+    comGps.forEach((o, i) => {
+      const g = gpsValido(o);
+      const d = distanciaM(lat, lng, g.lat, g.lng);
+      if (d < melhorDist) { melhorDist = d; melhor = i; }
+    });
+    const [o] = comGps.splice(melhor, 1);
+    const g = gpsValido(o);
+    lat = g.lat; lng = g.lng;
+    ordenada.push(o);
+  }
+  return ordenada.concat(semGps);
 }
 function mapsRouteUrl(rawStops, returnToStore){
   // A = loja (origem), B/C/D... = endereços na ordem aceita.
@@ -863,14 +897,14 @@ function mapsRouteUrl(rawStops, returnToStore){
   const enc = encodeURIComponent;
   let destination, waypoints;
   if (returnToStore) {
-    destination = STORE_ADDRESS;
+    destination = STORE_MAPS_ADDRESS;
     waypoints = stops;
   } else {
     destination = stops[stops.length - 1];
     waypoints = stops.slice(0, -1);
   }
   let url = "https://www.google.com/maps/dir/?api=1&travelmode=driving" +
-    "&origin=" + enc(STORE_ADDRESS) +
+    "&origin=" + enc(STORE_MAPS_ADDRESS) +
     "&destination=" + enc(destination);
   if (waypoints.length) url += "&waypoints=" + waypoints.map(enc).join("|");
   return url;
@@ -896,7 +930,7 @@ function orderCard(o, opts = {}){
   const stop = orderStop(o);
   const single = stop
     ? `<a class="btn ghost" target="_blank" rel="noopener"
-         href="https://www.google.com/maps/dir/?api=1&travelmode=driving&origin=${encodeURIComponent(STORE_ADDRESS)}&destination=${encodeURIComponent(mapsAddress(stop))}">📍 Maps</a>`
+         href="https://www.google.com/maps/dir/?api=1&travelmode=driving&origin=${encodeURIComponent(STORE_MAPS_ADDRESS)}&destination=${encodeURIComponent(mapsAddress(stop))}">📍 Maps</a>`
     : "";
   return `<article class="card order-card ${opts.mine ? "mine" : ""}" data-order-card="${esc(o.id)}">
     <div class="order-head">
@@ -935,7 +969,8 @@ function render(){
   $("mineStatus").textContent = mine.length
     ? mine.length + " pedido(s) com você, na ordem da rota (B, C, D…)."
     : "Nenhum pedido aceito ainda.";
-  $("mineList").innerHTML = mine.map((o,i) =>
+  const mineOrdenada = ordenarRota(mine);
+  $("mineList").innerHTML = mineOrdenada.map((o,i) =>
     orderCard(o, {action:"deliver", mine:true, letter:letter(i+1)})).join("");
   $("doneStatus").textContent = done.length
     ? done.length + " entrega(s) concluída(s) por você."
@@ -945,7 +980,7 @@ function render(){
   $("doneSummary").classList.toggle("hidden", !done.length);
   $("doneSummaryTitle").textContent = done.length + (done.length === 1 ? " entrega" : " entregas");
   $("doneSummarySub").textContent = "Total dos pedidos entregues: " + money(doneTotal);
-  const mineStops = mine.filter(o => orderStop(o));
+  const mineStops = mineOrdenada.filter(o => orderStop(o));
   const stops = mineStops.map(orderStop);
   const btn = $("mapsBtn");
   if (stops.length) {
@@ -971,7 +1006,7 @@ function render(){
     btn.classList.add("hidden");
     $("routeInfo").innerHTML = "Aceite os pedidos prontos na aba Entregas, um por um. " +
       "A rota monta sozinha: <b>A</b> = Casa do Lanche, depois <b>B, C, D…</b> " +
-      "nos endereços, na ordem que você aceitou.";
+      "nos endereços, do mais perto para o mais longe.";
   }
   document.querySelectorAll("[data-accept]").forEach(b =>
     b.addEventListener("click", () => acceptOrder(b.dataset.accept)));
