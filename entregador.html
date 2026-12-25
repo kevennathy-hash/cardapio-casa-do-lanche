@@ -428,8 +428,11 @@ const readErrText = (err, oque) => err && err.code === "permission-denied"
 let ordersSync = "";
 // Nome oficial da rua (apelidada Rua da Piçarra) — é o que o Maps reconhece.
 const STORE_ADDRESS = "Rua Wilson Ribeiro, 181, Centro, Pirapemas-MA";
-const STORE_MAPS_ADDRESS = STORE_ADDRESS + ", Brasil";
 const STORE_LAT = -3.72982, STORE_LNG = -44.22652;
+// Origem/retorno da rota SEMPRE pela coordenada exata da Casa do
+// Lanche, nunca pelo endereço em texto: o Google Maps geocodificava
+// "Rua Wilson Ribeiro, 181" para os Correios de Pirapemas.
+const STORE_MAPS_POINT = STORE_LAT + "," + STORE_LNG;
 
 const $ = id => document.getElementById(id);
 const msg = $("msg");
@@ -897,14 +900,14 @@ function mapsRouteUrl(rawStops, returnToStore){
   const enc = encodeURIComponent;
   let destination, waypoints;
   if (returnToStore) {
-    destination = STORE_MAPS_ADDRESS;
+    destination = STORE_MAPS_POINT;
     waypoints = stops;
   } else {
     destination = stops[stops.length - 1];
     waypoints = stops.slice(0, -1);
   }
   let url = "https://www.google.com/maps/dir/?api=1&travelmode=driving" +
-    "&origin=" + enc(STORE_MAPS_ADDRESS) +
+    "&origin=" + enc(STORE_MAPS_POINT) +
     "&destination=" + enc(destination);
   if (waypoints.length) url += "&waypoints=" + waypoints.map(enc).join("|");
   return url;
@@ -930,7 +933,7 @@ function orderCard(o, opts = {}){
   const stop = orderStop(o);
   const single = stop
     ? `<a class="btn ghost" target="_blank" rel="noopener"
-         href="https://www.google.com/maps/dir/?api=1&travelmode=driving&origin=${encodeURIComponent(STORE_MAPS_ADDRESS)}&destination=${encodeURIComponent(mapsAddress(stop))}">📍 Maps</a>`
+         href="https://www.google.com/maps/dir/?api=1&travelmode=driving&origin=${encodeURIComponent(STORE_MAPS_POINT)}&destination=${encodeURIComponent(mapsAddress(stop))}">📍 Maps</a>`
     : "";
   return `<article class="card order-card ${opts.mine ? "mine" : ""}" data-order-card="${esc(o.id)}">
     <div class="order-head">
