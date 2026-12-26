@@ -1261,7 +1261,22 @@
   try {
     var cachedMenu = JSON.parse(window.localStorage.getItem(MENU_CACHE_KEY) || "null");
     if(cachedMenu && Array.isArray(cachedMenu.products) && cachedMenu.products.length){
-      PRODUCTS = cachedMenu.products.filter(function(p){ return p && p.id; })
+      var cacheProdutos = cachedMenu.products.filter(function(p){ return p && p.id; });
+      // Cache sem marca de leitura completa pode ser parcial (gravado
+      // quando a cota do Firestore estourou, ex.: so 2 produtos):
+      // embutido por baixo preenche quem falta, cache vence por ID.
+      // Removido confirmado nao ressuscita.
+      if(cachedMenu.completo !== true){
+        var removidosCache = Array.isArray(cachedMenu.removidos)
+          ? cachedMenu.removidos : [];
+        var idsCache = {};
+        cacheProdutos.forEach(function(p){ idsCache[p.id] = true; });
+        EMBEDDED.forEach(function(p){
+          if(!idsCache[p.id] && removidosCache.indexOf(p.id) < 0)
+            cacheProdutos.push(p);
+        });
+      }
+      PRODUCTS = cacheProdutos
       .map(function(p){
         var emb = embeddedById[p.id] || {};
         var preco = Number(p.price), estoque = Number(p.stock);
@@ -3927,7 +3942,7 @@
 
   /* ----- produtos em tempo real (Firestore) com fallback embutido ----- */
   var lastProductsSig = "";
-  window.__casaDoLancheSetProducts = function(list){
+  window.__casaDoLancheSetProducts = function(list, completo){
     if(!list || !list.length) return;
     // Lista igual a anterior: zero redesenho (nem buildMenu, nem
     // render, nem gravar cache de novo).
@@ -3949,6 +3964,15 @@
     });
     if(cfgDoc) applyConfig(cfgDoc);
     if(!list.length) return; // só config: mantém produtos embutidos
+    if(completo !== true){
+      // Leitura parcial nunca encolhe: mescla por cima do atual
+      // (embutido + cache), lista nova vence por ID.
+      var idsNovos = {};
+      list.forEach(function(p){ idsNovos[p.id] = true; });
+      PRODUCTS.forEach(function(p){
+        if(!idsNovos[p.id]) list.push(p);
+      });
+    }
     PRODUCTS = list.map(function(p){
       var emb = embeddedById[p.id] || {};
       var preco = Number(p.price);
@@ -3976,6 +4000,10 @@
     render();
     try {
       window.localStorage.setItem(MENU_CACHE_KEY, JSON.stringify({
+        completo: completo === true,
+        removidos: completo === true ? EMBEDDED.filter(function(e){
+          return !PRODUCTS.some(function(p){ return p.id === e.id; });
+        }).map(function(e){ return e.id; }) : [],
         config: cfgDoc || CONFIG,
         products: PRODUCTS.map(function(p){
           var emb = embeddedById[p.id] || {};
@@ -4168,7 +4196,7 @@
     // temporaria (rede/cota 429) mantem o produto anterior na tela em
     // vez de ele sumir ate o proximo ciclo. So some quem o servidor
     // confirmou que nao existe (snap.exists() === false).
-    let ultimaListaPorId = {}, docFalhas = {};
+    let ultimaListaPorId = {}, docFalhas = {}, docRespondidos = {};
     const applyDocDocs = () => {
       const porId = { ...docDocs };
       Object.keys(docFalhas).forEach(id => {
@@ -4179,7 +4207,11 @@
         .sort((a,b) => (Number(a.order) || 999) - (Number(b.order) || 999));
       if (list.length) ultimaListaPorId = porId;
       if (list.length && window.__casaDoLancheSetProducts)
-        window.__casaDoLancheSetProducts(list);
+        window.__casaDoLancheSetProducts(list,
+          Object.keys(docFalhas).length === 0 &&
+          (window.__casaDoLancheKnownMenuIds
+            ? window.__casaDoLancheKnownMenuIds() : [])
+            .every(id => docRespondidos[id]));
     };
     const scheduleDocApply = () => {
       if (docInitialPending > 0) return; // espera a 1ª leva completa
@@ -4204,11 +4236,13 @@
           if (docInitialPending > 0 && --docInitialPending === 0)
             docInitialDone = true;
           delete docFalhas[id];
+          docRespondidos[id] = true;
           if (snap.exists()) docDocs[id] = { id: snap.id, ...snap.data() };
           else { delete docDocs[id]; delete ultimaListaPorId[id]; }
           scheduleDocApply();
         }, (err) => {
           docFalhas[id] = true; // mantem o anterior (ver applyDocDocs)
+          delete docRespondidos[id];
           if (docInitialPending > 0 && --docInitialPending === 0)
             docInitialDone = true;
           if (docUnsubs[id]) { try { docUnsubs[id](); } catch(e) {} delete docUnsubs[id]; }
@@ -4248,7 +4282,7 @@
         list.forEach(p => { ultimaListaPorId[p.id] = p; });
         docFalhas = {};
         if (list.length && window.__casaDoLancheSetProducts) {
-          window.__casaDoLancheSetProducts(list);
+          window.__casaDoLancheSetProducts(list, true);
         }
       }, (err) => {
         if (unsubProducts) { try { unsubProducts(); } catch(e) {} unsubProducts = null; }
