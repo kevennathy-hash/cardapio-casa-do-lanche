@@ -3881,8 +3881,15 @@
   loadPixConfig();
 
   /* ----- configurações da loja (Admin) com fallback ----- */
+  var lastCfgSig = "";
   function applyConfig(cfg){
     if(!cfg || typeof cfg !== "object") return;
+    // Config igual nao redesenha (antes cada snapshot chamava
+    // refreshHours+render de novo = tela piscando sem mudanca).
+    var cfgSig = "";
+    try { cfgSig = JSON.stringify(cfg); } catch(e) {}
+    if(cfgSig && cfgSig === lastCfgSig) return;
+    lastCfgSig = cfgSig;
     if(typeof cfg.storeName === "string" && cfg.storeName.trim())
       CONFIG.storeName = cfg.storeName.trim().slice(0, 80);
     if(typeof cfg.deliveryFee === "number" && isFinite(cfg.deliveryFee) &&
@@ -3919,8 +3926,22 @@
   window.__casaDoLancheApplyConfig = applyConfig;
 
   /* ----- produtos em tempo real (Firestore) com fallback embutido ----- */
+  var lastProductsSig = "";
   window.__casaDoLancheSetProducts = function(list){
     if(!list || !list.length) return;
+    // Lista igual a anterior: zero redesenho (nem buildMenu, nem
+    // render, nem gravar cache de novo).
+    var sig = "";
+    try {
+      sig = JSON.stringify(list.map(function(p){
+        return [p.id,p.cat,p.name,p.desc,p.price,p.stock,p.active,
+          p.bestSeller,p.flavors,p.order,
+          p.img ? p.img.length+"|"+p.img.slice(0,32)+"|"+p.img.slice(-32) : "",
+          p.id === CONFIG_ID ? p : ""];
+      }));
+    } catch(e) {}
+    if(sig && sig === lastProductsSig) return;
+    lastProductsSig = sig;
     var cfgDoc = null;
     list = list.filter(function(p){
       if(p.id === CONFIG_ID){ cfgDoc = p; return false; }
@@ -4143,9 +4164,20 @@
     let productsBackoffMs = 3000, productsListDenied = false;
     let productsListRetry = null, docInitialDone = false;
     let docUnsubs = {}, docDocs = {}, docInitialPending = 0, docApplyTimer = null;
+    // Ultima lista boa por ID + IDs que falharam na leitura: falha
+    // temporaria (rede/cota 429) mantem o produto anterior na tela em
+    // vez de ele sumir ate o proximo ciclo. So some quem o servidor
+    // confirmou que nao existe (snap.exists() === false).
+    let ultimaListaPorId = {}, docFalhas = {};
     const applyDocDocs = () => {
-      const list = Object.keys(docDocs).map(id => docDocs[id])
+      const porId = { ...docDocs };
+      Object.keys(docFalhas).forEach(id => {
+        if (!porId[id] && ultimaListaPorId[id])
+          porId[id] = ultimaListaPorId[id];
+      });
+      const list = Object.keys(porId).map(id => porId[id])
         .sort((a,b) => (Number(a.order) || 999) - (Number(b.order) || 999));
+      if (list.length) ultimaListaPorId = porId;
       if (list.length && window.__casaDoLancheSetProducts)
         window.__casaDoLancheSetProducts(list);
     };
@@ -4171,10 +4203,12 @@
         docUnsubs[id] = onSnapshot(doc(db, "cardapio_produtos", id), (snap) => {
           if (docInitialPending > 0 && --docInitialPending === 0)
             docInitialDone = true;
+          delete docFalhas[id];
           if (snap.exists()) docDocs[id] = { id: snap.id, ...snap.data() };
-          else delete docDocs[id];
+          else { delete docDocs[id]; delete ultimaListaPorId[id]; }
           scheduleDocApply();
         }, (err) => {
+          docFalhas[id] = true; // mantem o anterior (ver applyDocDocs)
           if (docInitialPending > 0 && --docInitialPending === 0)
             docInitialDone = true;
           if (docUnsubs[id]) { try { docUnsubs[id](); } catch(e) {} delete docUnsubs[id]; }
@@ -4190,7 +4224,8 @@
           } else if (!productsRetry) {
             productsRetry = setTimeout(() => {
               productsRetry = null; subscribeKnownDocs();
-            }, Math.min(productsBackoffMs, 60000));
+            }, (err && err.code === "resource-exhausted")
+              ? 5 * 60 * 1000 : Math.min(productsBackoffMs, 60000));
             productsBackoffMs = Math.min(productsBackoffMs * 2, 60000);
           }
           scheduleDocApply();
@@ -4209,6 +4244,9 @@
         }
         const list = snap.docs.map(d => ({ id: d.id, ...d.data() }))
           .sort((a,b) => (Number(a.order) || 999) - (Number(b.order) || 999));
+        ultimaListaPorId = {};
+        list.forEach(p => { ultimaListaPorId[p.id] = p; });
+        docFalhas = {};
         if (list.length && window.__casaDoLancheSetProducts) {
           window.__casaDoLancheSetProducts(list);
         }
@@ -4230,7 +4268,8 @@
         if (!productsRetry) {
           productsRetry = setTimeout(() => {
             productsRetry = null; subscribeProducts();
-          }, Math.min(productsBackoffMs, 60000));
+          }, (err && err.code === "resource-exhausted")
+            ? 5 * 60 * 1000 : Math.min(productsBackoffMs, 60000));
           productsBackoffMs = Math.min(productsBackoffMs * 2, 60000);
         }
       });
