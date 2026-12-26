@@ -3361,11 +3361,16 @@
     var criarNoServidor = function(){
       var ctrl = ("AbortController" in window) ? new AbortController() : null;
       var timer = ctrl ? setTimeout(function(){ ctrl.abort(); }, 15000) : null;
+      var pegarToken = window.__casaDoLancheIdToken
+        ? window.__casaDoLancheIdToken() : Promise.resolve("");
+      return Promise.resolve(pegarToken).catch(function(){ return ""; })
+      .then(function(clienteIdToken){
       return fetch("/pedido/criar", {
         method:"POST",
         headers:{"Content-Type":"application/json"},
         body:JSON.stringify(Object.assign({}, order,
-          {totalEsperado:order.total, chaveCliente:chaveCliente})),
+          {totalEsperado:order.total, chaveCliente:chaveCliente,
+           clienteIdToken:clienteIdToken || ""})),
         signal:ctrl ? ctrl.signal : undefined
       }).then(function(res){
         if(timer) clearTimeout(timer);
@@ -3387,6 +3392,7 @@
         if(timer) clearTimeout(timer);
         var e = new Error("rede"); e.code = "rede"; e.cause = err;
         throw e;
+      });
       });
     };
     // Fallback sem perder a venda: servidor fora do ar (rede/5xx) cai para
@@ -4138,6 +4144,12 @@
           }
           throw e;
         }
+      };
+      // idToken p/ o Worker conferir o clienteUid do pedido (sem prova,
+      // o servidor ignora o uid e o pedido vai como convidado).
+      window.__casaDoLancheIdToken = async () => {
+        try { return auth.currentUser ? await auth.currentUser.getIdToken() : ""; }
+        catch (e) { return ""; }
       };
       window.__casaDoLancheGoogleLogout = async () => {
         uidConferido = "";

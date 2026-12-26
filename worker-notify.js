@@ -441,6 +441,29 @@ export function montarPayload(dados) {
 // ---------------------------------------------------------------------------
 
 const FIRESTORE_PROJECT_ID = "gen-lang-client-0007053652";
+// Chave web publica do Firebase (a mesma do site/APKs; nao e segredo).
+const FIREBASE_API_KEY_PUBLICA = "AIzaSyDOVyVu9YqyAEolhgUUAP7AypGFvhDKOBQ";
+
+// clienteUid so entra no pedido se vier com idToken valido do Firebase
+// Auth: sem prova, qualquer aparelho amarrava pedido na conta de outra
+// pessoa (aparecia nos "Meus pedidos" dela). Token invalido/expirado ou
+// ausente = pedido segue como convidado, sem clienteUid.
+async function uidVerificadoDoToken(idToken) {
+  if (typeof idToken !== "string" || idToken.length < 100 || idToken.length > 4000)
+    return "";
+  try {
+    const resp = await fetchComTimeout(
+      "https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=" +
+        FIREBASE_API_KEY_PUBLICA,
+      { method: "POST", headers: { "Content-Type": "application/json" },
+         body: JSON.stringify({ idToken }) }, 8000);
+    if (!resp.ok) return "";
+    const dados = await resp.json().catch(() => null);
+    const uid = dados && Array.isArray(dados.users) && dados.users[0]
+      ? dados.users[0].localId : "";
+    return typeof uid === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(uid) ? uid : "";
+  } catch { return ""; }
+}
 const FIRESTORE_DATABASE_ID = "ai-studio-44c20e01-5845-4ebe-9b23-879498db07e2";
 const FIRESTORE_DOCUMENTS_URL =
   `https://firestore.googleapis.com/v1/projects/${FIRESTORE_PROJECT_ID}` +
@@ -2432,6 +2455,11 @@ async function handlePedidoCriar(request, env) {
         },
         montado.status || 422
       );
+    // clienteUid do corpo nao vale sem prova: so o uid do idToken
+    // conferido no Firebase Auth entra no documento.
+    const uidVerificado = await uidVerificadoDoToken(body.clienteIdToken);
+    if (uidVerificado) montado.pedido.clienteUid = uidVerificado;
+    else delete montado.pedido.clienteUid;
     const criado = await criarPedidoFirestore(montado.pedido, env, Date.now(), chave);
     // Dinheiro já nasce visível para a loja: baixa o estoque agora
     // (idempotente; se falhar, a reconciliação do cron baixa depois).

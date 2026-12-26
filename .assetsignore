@@ -1,0 +1,6 @@
+.git
+worker-notify.js
+wrangler.toml
+README.md
+firestore-regras-clientes.txt
+.assetsignore

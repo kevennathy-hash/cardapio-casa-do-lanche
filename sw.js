@@ -5,7 +5,7 @@
 // /auth/* (login Google: resultado carrega id_token de uso único) e
 // /versoes.json — resposta velha de Pix/pedido no aparelho é risco e
 // congela estado (ex.: Pix "em breve" ou QR expirado).
-const CACHE = "casa-do-lanche-v33";
+const CACHE = "casa-do-lanche-v34";
 const CORE = ["/", "/index.html", "/admin.html", "/entregador.html", "/manifest.webmanifest", "/icon.svg"];
 
 self.addEventListener("install", (event) => {

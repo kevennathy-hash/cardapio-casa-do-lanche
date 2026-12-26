@@ -55,6 +55,8 @@ run_worker_first = [
   "/wrangler.toml",
   "/README.md",
   "/firestore-regras-clientes.txt",
+  "/.git/*",
+  "/.git",
 ]
 
 # Push automático por horário para os clientes (abertura, 30 min antes de
